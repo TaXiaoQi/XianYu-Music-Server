@@ -121,7 +121,7 @@ else
   "admin_username": "admin",
   "admin_password": "adminadmin",
   "listen_addr": "0.0.0.0:8081",
-  "jwt_secret": "REDACTED_LEGACY_00000000000000000000000000000000",
+  "jwt_secret": "",
   "email_api_primary": "",
   "email_api_backup": "",
   "email_sender": "no-reply@example.com",
