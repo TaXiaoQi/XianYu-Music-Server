@@ -362,6 +362,8 @@ pub async fn get_latest_version(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Re
             item.get("downloadPwd").and_then(|v| v.as_str()).unwrap_or(""),
         );
         let updated_at = item.get("updated_at").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        // 商店版客户端据此跳转微软商店页（管理端配置 storeUrl，空则客户端回退官网）
+        let raw_store = item.get("storeUrl").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let app_name = match platform.as_str() {
             "mobile" => "弦予音乐移动端",
             "watch" => "弦予音乐腕上端",
@@ -377,6 +379,7 @@ pub async fn get_latest_version(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Re
                 "arch": arch,
                 "content": content,
                 "download_url": url,
+                "store_url": crate::handlers::upload::absolutize_media_url_with(&ctx.base_url, &ctx.config.public_base_url, &raw_store),
                 "file_size": 0,
                 "status": "normal",
                 "channel": if is_beta { "beta" } else { "stable" },
