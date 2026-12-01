@@ -68,6 +68,11 @@ pub async fn ensure_schema(pool: &MySqlPool) {
         .await;
     ensure_index(pool, "beta_testers", "idx_device_id", "device_id").await;
     ensure_index(pool, "beta_testers", "idx_ciyuanxi", "ciyuanxi_id").await;
+    // feedback_admin_notifications：补 feedback_id 列（collab.rs 的 SELECT/INSERT 依赖；缺列=轮询接口 500）
+    ensure_column(pool, "feedback_admin_notifications", "feedback_id", "bigint(20) NOT NULL DEFAULT 0").await;
+    ensure_index(pool, "feedback_admin_notifications", "idx_feedback_id", "feedback_id").await;
+    // source_call_log：热搜/统计按 action+song_name 聚合；缺索引时 8 万行全表扫描 2s+
+    ensure_index(pool, "source_call_log", "idx_action_song", "action, song_name").await;
     ensure_column(pool, "tv_login_codes", "location", "varchar(255) NOT NULL DEFAULT ''").await;
     // V-02（渗透修复）：首启强制改密标记；登录响应据此提示，改密成功后清零
     ensure_column(
@@ -300,6 +305,7 @@ static TABLE_STATEMENTS: &[&str] = &[
             `request_params` text,
             PRIMARY KEY (`id`),
             KEY `idx_call_time` (`call_time`),
+            KEY `idx_action_song` (`action`, `song_name`),
             KEY `idx_source_name` (`source_name`),
             KEY `idx_status` (`status`),
             KEY `idx_ip` (`ip`),
@@ -1105,6 +1111,7 @@ static TABLE_STATEMENTS: &[&str] = &[
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
         "CREATE TABLE IF NOT EXISTS `feedback_admin_notifications` (
             `id` bigint(20) NOT NULL AUTO_INCREMENT,
+            `feedback_id` bigint(20) NOT NULL DEFAULT 0,
             `to_admin` varchar(64) NOT NULL DEFAULT '',
             `from_admin` varchar(64) NOT NULL DEFAULT '',
             `type` varchar(32) NOT NULL DEFAULT '',
@@ -1112,6 +1119,7 @@ static TABLE_STATEMENTS: &[&str] = &[
             `read_at` datetime DEFAULT NULL,
             `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY (`id`),
+            KEY `idx_feedback_id` (`feedback_id`),
             KEY `idx_to_admin` (`to_admin`),
             KEY `idx_read_at` (`read_at`),
             KEY `idx_created_at` (`created_at`)
