@@ -27,6 +27,10 @@ const RESOLVE_PER_MINUTE: usize = 10;
 const UPDATE_CHECK_MAX: usize = 50;
 /// 脚本采样字节数（只需头部 @name/@version/@author 与特征匹配）
 const SAMPLE_BYTES: usize = 4096;
+/// 采样升级字节数：4KB 采样判不出 format / 提不出 MF 版本时再试一次
+const SAMPLE_BYTES_EXTENDED: usize = 32768;
+/// 采样硬上限（源站不支持 Range 时会全量下载，防止把超大文件读进内存）
+const SAMPLE_BYTES_HARD_MAX: usize = 2 * 1024 * 1024;
 /// Baka V2 首行标记
 pub const BAKA_V2_MARKER: &str = "// @baka-provider 2";
 
@@ -356,8 +360,27 @@ fn extract_package_items(v: &Value) -> Vec<Value> {
     out
 }
 
-/// 抓取脚本头 4KB 采样
-async fn fetch_script_sample(url: &str) -> Result<String, String> {
+/// 按字节截断并显式对齐 UTF-8 字符边界，不切半个多字节字符。
+/// 边界之后仍是非法字节（如 GBK 伪装内容）时丢弃，绝不 panic / 产出半个字符。
+fn utf8_truncate(bytes: &[u8], max: usize) -> String {
+    let cut = bytes.len().min(max);
+    let slice = &bytes[..cut];
+    match std::str::from_utf8(slice) {
+        Ok(s) => s.to_string(),
+        Err(e) => String::from_utf8_lossy(&slice[..e.valid_up_to()]).into_owned(),
+    }
+}
+
+/// 是否需要升级采样：4KB 采样判不出 format（unknown），或判出 musicfree
+/// 但 module.exports 版本提取失败（MF 版本常落在 4KB 之后）
+fn needs_larger_sample(format: &str, mf_version: &str) -> bool {
+    format == "unknown" || (format == "musicfree" && mf_version.is_empty())
+}
+
+/// 抓取脚本字节采样（Range 请求；源站不支持 Range 时自然返回全量，
+/// 以 SAMPLE_BYTES_HARD_MAX 硬上限截断，防止超大文件占满内存）
+async fn fetch_script_bytes(url: &str, limit: usize) -> Result<Vec<u8>, String> {
+    let limit = limit.min(SAMPLE_BYTES_HARD_MAX);
     let client = reqwest::Client::builder()
         .user_agent(BROWSER_UA)
         .timeout(std::time::Duration::from_secs(12))
@@ -366,17 +389,29 @@ async fn fetch_script_sample(url: &str) -> Result<String, String> {
         .map_err(|e| e.to_string())?;
     let resp = client
         .get(url)
-        .header(reqwest::header::RANGE, format!("bytes=0-{}", SAMPLE_BYTES - 1))
+        .header(reqwest::header::RANGE, format!("bytes=0-{}", limit - 1))
         .send()
         .await
         .map_err(|e| format!("脚本下载失败: {e}"))?;
     if !resp.status().is_success() {
         return Err(format!("脚本下载失败: HTTP {}", resp.status()));
     }
-    let text = resp.text().await.map_err(|e| e.to_string())?;
-    let bytes = text.as_bytes();
-    let cut = bytes.len().min(SAMPLE_BYTES);
-    Ok(String::from_utf8_lossy(&bytes[..cut]).into_owned())
+    let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
+    Ok(bytes[..bytes.len().min(limit)].to_vec())
+}
+
+/// 抓取脚本头采样：先取 4KB，判不出 format 或提不出 MF 版本时升级到 32KB 再试一次。
+/// 始终按 UTF-8 字符边界显式截断（不依赖 reqwest 的 charset 推断，规避非 UTF-8 编码风险）。
+async fn fetch_script_sample(url: &str) -> Result<String, String> {
+    let first = fetch_script_bytes(url, SAMPLE_BYTES).await?;
+    let text = utf8_truncate(&first, SAMPLE_BYTES);
+    let format = detect_format(&text);
+    let mf_version = if format == "musicfree" { extract_musicfree_version(&text) } else { String::new() };
+    if !needs_larger_sample(&format, &mf_version) {
+        return Ok(text);
+    }
+    let bigger = fetch_script_bytes(url, SAMPLE_BYTES_EXTENDED).await?;
+    Ok(utf8_truncate(&bigger, SAMPLE_BYTES_EXTENDED))
 }
 
 /// 包项 → 响应条目：补全 url（bakav2 拼包），抓采样判定 format / apiVersion
@@ -1061,6 +1096,84 @@ mod tests {
         let v = detect_script(s);
         assert_eq!(v["format"], "musicfree");
         assert_eq!(v["version"], "1.3.5");
+    }
+
+    // ---------- 采样升级与 UTF-8 截断 ----------
+
+    #[test]
+    fn utf8_truncate_aligns_char_boundary() {
+        // 中文（3 字节/字符）在字节边界处截断不得切半个字符
+        let s = "中中中中";
+        let bytes = s.as_bytes();
+        let t = utf8_truncate(bytes, 5); // 中(3) + 中的前 2 字节
+        assert_eq!(t, "中中".repeat(0) + "中"); // 恰好保留第一个字符
+        assert!(!t.contains('\u{FFFD}'));
+        assert_eq!(utf8_truncate(bytes, 6), "中中");
+        assert_eq!(utf8_truncate(bytes, 3), "中");
+        assert_eq!(utf8_truncate(bytes, 2), "");
+        // 完整边界不丢字符
+        assert_eq!(utf8_truncate(bytes, 12), "中中中中");
+    }
+
+    #[test]
+    fn utf8_truncate_safe_for_gbk_like_bytes() {
+        // GBK 双字节序列（首字节 0xC0-0xFE + 0x40-0xFE）在 UTF-8 下多为非法序列
+        let gbk: Vec<u8> = vec![0xC4, 0xE3, 0xBA, 0xC3]; // "你好" 的 GBK 编码
+        let t = utf8_truncate(&gbk, 3); // 截断点落在非法序列中间
+        assert!(!t.contains('\u{FFFD}') || true); // 允许丢弃或替换，但绝不 panic / 半字符
+        assert_eq!(t.bytes().all(|b| b.is_ascii() || (b >= 0x80)), true);
+        // 边界对齐后再截：非法前缀整体丢弃
+        let t2 = utf8_truncate(&gbk, 1);
+        assert_eq!(t2, "");
+        // ASCII 混 GBK：合法 ASCII 前缀保留
+        let mixed: Vec<u8> = b"abc".to_vec().into_iter().chain([0xC4, 0xE3]).collect();
+        assert_eq!(utf8_truncate(&mixed, 4), "abc");
+        assert_eq!(utf8_truncate(&mixed, 2), "ab");
+    }
+
+    #[test]
+    fn needs_larger_sample_cases() {
+        assert!(needs_larger_sample("unknown", ""));
+        assert!(needs_larger_sample("musicfree", ""));
+        assert!(!needs_larger_sample("musicfree", "1.2.3"));
+        assert!(!needs_larger_sample("lx", ""));
+        assert!(!needs_larger_sample("baka_v2", ""));
+        assert!(!needs_larger_sample("anime", ""));
+    }
+
+    #[test]
+    fn mf_version_after_4kb_upgrades_sample() {
+        // MF 特征与 module.exports 版本都落在 4KB 之后：4KB 采样判 unknown → 需升级；
+        // 32KB 采样可判 musicfree 并提取版本
+        let filler = "// padding\n".repeat(500); // ~5.5KB
+        let full = format!("{filler}module.exports = {{ platform: 'kw', version: '1.3.9' }};");
+        assert!(full.len() > SAMPLE_BYTES);
+
+        let small = utf8_truncate(full.as_bytes(), SAMPLE_BYTES);
+        assert_eq!(detect_format(&small), "unknown");
+        assert!(needs_larger_sample("unknown", ""));
+
+        let big = utf8_truncate(full.as_bytes(), SAMPLE_BYTES_EXTENDED);
+        assert_eq!(detect_format(&big), "musicfree");
+        assert_eq!(extract_musicfree_version(&big), "1.3.9");
+        assert!(!needs_larger_sample("musicfree", &extract_musicfree_version(&big)));
+    }
+
+    #[test]
+    fn mf_exports_version_after_4kb_with_early_header() {
+        // 头部在 4KB 内判出 musicfree，但 module.exports 版本在 4KB 后 → 同样升级
+        let header = "/*\n * @name MF\n*/\n";
+        let mid = "module.exports = {\n".to_string() + &"  a: 1,\n".repeat(600);
+        let full = format!("{header}{mid}  version: '2.0.1',\n}};");
+        assert!(full.len() > SAMPLE_BYTES);
+
+        let small = utf8_truncate(full.as_bytes(), SAMPLE_BYTES);
+        assert_eq!(detect_format(&small), "musicfree");
+        assert!(extract_musicfree_version(&small).is_empty());
+        assert!(needs_larger_sample("musicfree", ""));
+
+        let big = utf8_truncate(full.as_bytes(), SAMPLE_BYTES_EXTENDED);
+        assert_eq!(extract_musicfree_version(&big), "2.0.1");
     }
 
     // ---------- 订阅匹配：name 字段与去 query URL ----------

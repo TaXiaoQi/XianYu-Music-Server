@@ -1,4 +1,5 @@
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::sync_store::{now_str, now_ts};
 
@@ -213,24 +214,79 @@ pub fn ensure_cloud_ids(snapshot: Value) -> (Value, bool) {
 }
 
 /// 歌曲在下载 diff 中的比较键。
-/// 优先使用客户端上传时生成并随 payload 存储的 song_hash；
-/// 缺失时回退计算，算法与客户端 playlistSyncSong.generateSongHash 逐字对齐：
+/// 客户端上传的 song_hash 不再直接信任：
+/// - 非空时先校验格式（32 位小写 hex，md5 输出形态）；
+/// - 服务端用与客户端 playlistSyncSong.generateSongHash 逐字对齐的 fallback
+///   算法重算比对：不一致时以服务端重算为准，warn 日志 + 计数；
+/// - 完全无法重算的输入（无 path、无 title/name）保留客户端值并标记；
+/// - 缺失 / 非法时直接走 fallback 计算。
+/// fallback 算法（与客户端逐字对齐）：
 /// - 在线歌曲（source_type=remote/plugin 或 path 前缀 remote:// lx:// plugin:// http:// https://）
 ///   且有 path：md5(path)
 /// - 其余：md5("{title||name}|{artist}|local")
 pub(crate) fn song_diff_key(song: &Value) -> String {
-    if let Some(h) = song.get("song_hash").and_then(Value::as_str) {
-        if !h.is_empty() {
-            return h.to_string();
+    if let Some(h) = song.get("song_hash").and_then(Value::as_str).filter(|h| !h.is_empty()) {
+        if !is_valid_song_hash_format(h) {
+            SONG_HASH_INVALID.fetch_add(1, Ordering::Relaxed);
+            tracing::warn!("song_hash 格式非法（需 32 位小写 hex），忽略客户端值: {}", h);
+        } else {
+            return match recompute_diff_key(song) {
+                Some(server_key) if server_key == h => h.to_string(),
+                Some(server_key) => {
+                    SONG_HASH_MISMATCH.fetch_add(1, Ordering::Relaxed);
+                    tracing::warn!("song_hash 与服务端重算不一致，以服务端为准: client={} server={}", h, server_key);
+                    server_key
+                }
+                None => {
+                    SONG_HASH_UNVERIFIABLE.fetch_add(1, Ordering::Relaxed);
+                    tracing::warn!("song_hash 无法服务端重算（缺 path/title），保留客户端值: {}", h);
+                    h.to_string()
+                }
+            };
         }
     }
+    // 无 / 非法 song_hash：走与旧行为一致的兜底（无 title 时仍产出 md5("|artist|local")，
+    // 避免空键导致去重串桶）
+    recompute_diff_key(song).unwrap_or_else(|| {
+        let artist = song.get("artist").and_then(Value::as_str).unwrap_or("");
+        md5_hex(&format!("|{}|local", artist))
+    })
+}
+
+/// song_hash 合法形态：32 位小写 hex（md5 输出）。
+pub(crate) fn is_valid_song_hash_format(h: &str) -> bool {
+    h.len() == 32 && h.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+/// song_hash 校验统计（测试 / 运维观察用）。
+pub(crate) fn song_hash_sanitize_stats() -> (u64, u64, u64) {
+    (
+        SONG_HASH_MISMATCH.load(Ordering::Relaxed),
+        SONG_HASH_INVALID.load(Ordering::Relaxed),
+        SONG_HASH_UNVERIFIABLE.load(Ordering::Relaxed),
+    )
+}
+
+static SONG_HASH_MISMATCH: AtomicU64 = AtomicU64::new(0);
+static SONG_HASH_INVALID: AtomicU64 = AtomicU64::new(0);
+static SONG_HASH_UNVERIFIABLE: AtomicU64 = AtomicU64::new(0);
+
+/// 服务端复刻客户端 fallback 算法重算比较键。
+/// 返回 None 表示输入不足以重算（无 path 且无 title/name，无法判定归属）。
+/// 批量场景开销：md5 为常数代价（<1µs 量级/条），万级歌单全量重算可忽略。
+fn recompute_diff_key(song: &Value) -> Option<String> {
     let path = song.get("path").and_then(Value::as_str).unwrap_or("");
     if !path.is_empty() && fallback_is_online(song) {
-        return md5_hex(path);
+        return Some(md5_hex(path));
     }
     let name = first_non_empty_str(song, &["title", "name"]);
+    if name.is_empty() {
+        // 客户端算法虽仍可产出 md5("|artist|local")，但该输入无法证明归属，
+        // 视为不可重算：保留客户端值（调用方决定兜底行为）
+        return None;
+    }
     let artist = song.get("artist").and_then(Value::as_str).unwrap_or("");
-    md5_hex(&format!("{}|{}|local", name, artist))
+    Some(md5_hex(&format!("{}|{}|local", name, artist)))
 }
 
 fn first_non_empty_str<'a>(song: &'a Value, keys: &[&str]) -> &'a str {
@@ -268,9 +324,54 @@ mod tests {
     }
 
     #[test]
-    fn song_diff_key_uses_client_hash_when_present() {
-        let song = json!({"path": "lx://wy/1", "song_hash": "client-hash"});
-        assert_eq!(song_diff_key(&song), "client-hash");
+    fn song_diff_key_accepts_matching_client_hash() {
+        // 客户端 hash 与服务端重算一致 → 直接采用
+        let song = json!({"path": "lx://wy/1", "song_hash": md5_hex("lx://wy/1")});
+        assert_eq!(song_diff_key(&song), md5_hex("lx://wy/1"));
+    }
+
+    #[test]
+    fn song_diff_key_mismatch_prefers_server_recompute() {
+        // 客户端 hash 格式合法但与服务端重算不一致 → 以服务端为准
+        let bogus = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let song = json!({"path": "lx://wy/1", "song_hash": bogus});
+        assert_eq!(song_diff_key(&song), md5_hex("lx://wy/1"));
+
+        let song2 = json!({"title": "Song", "artist": "A", "song_hash": bogus});
+        assert_eq!(song_diff_key(&song2), md5_hex("Song|A|local"));
+        let (mismatch, _, _) = song_hash_sanitize_stats();
+        assert!(mismatch >= 2);
+    }
+
+    #[test]
+    fn song_diff_key_rejects_invalid_hash_format() {
+        // 非 32 位小写 hex（旧测试的 "client-hash"、大写 hex、长度不对）→ 忽略并走 fallback
+        for bad in ["client-hash", "ABCDEF0123456789ABCDEF0123456789", "abc123", "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"] {
+            let song = json!({"path": "lx://wy/1", "song_hash": bad});
+            assert_eq!(song_diff_key(&song), md5_hex("lx://wy/1"), "bad={}", bad);
+        }
+        let (_, invalid, _) = song_hash_sanitize_stats();
+        assert!(invalid >= 4);
+    }
+
+    #[test]
+    fn song_diff_key_keeps_client_hash_when_unverifiable() {
+        // 缺 path 且缺 title/name：无法服务端重算 → 保留客户端值
+        let h = "0123456789abcdef0123456789abcdef";
+        let song = json!({"artist": "A", "song_hash": h});
+        assert_eq!(song_diff_key(&song), h);
+        let (_, _, unverifiable) = song_hash_sanitize_stats();
+        assert!(unverifiable >= 1);
+    }
+
+    #[test]
+    fn is_valid_song_hash_format_cases() {
+        assert!(is_valid_song_hash_format("0123456789abcdef0123456789abcdef"));
+        assert!(!is_valid_song_hash_format("0123456789ABCDEF0123456789ABCDEF"));
+        assert!(!is_valid_song_hash_format("0123456789abcdef0123456789abcde"));
+        assert!(!is_valid_song_hash_format("0123456789abcdef0123456789abcdef0"));
+        assert!(!is_valid_song_hash_format("0123456789abcdef0123456789abcdeg"));
+        assert!(!is_valid_song_hash_format(""));
     }
 
     #[test]
