@@ -96,62 +96,22 @@ pub fn default_nickname(ciyuanxi_id: &str) -> String {
     format!("弦予{}", ciyuanxi_id)
 }
 
-pub fn parse_version_code(v: &str) -> Option<(i32, i32, i32)> {
-    let re = regex::Regex::new(r"(\d+)\.(\d+)\.(\d+)").ok()?;
-    let caps = re.captures(v)?;
-    Some((
-        caps.get(1)?.as_str().parse().unwrap_or(0),
-        caps.get(2)?.as_str().parse().unwrap_or(0),
-        caps.get(3)?.as_str().parse().unwrap_or(0),
-    ))
-}
-
-fn has_prerelease(v: &str) -> bool {
-    v.contains('-')
-}
-
-fn prerelease_number(v: &str) -> Option<i64> {
-    let idx = v.find('-')?;
-    let tail = &v[idx + 1..];
-    tail.chars()
-        .skip_while(|c| !c.is_ascii_digit())
-        .take_while(|c| c.is_ascii_digit())
-        .collect::<String>()
-        .parse()
-        .ok()
-}
-
+/// 版本号比较（复用 Core 单点 `xianyu_core::version::compare_versions`，
+/// 桌面 TS 语义：任意段数、`[._+]` 分隔、数字/字母边界拆分、prerelease<stable）。
+/// 对外保留 i32 签名（-1/0/1），调用方（system/version.rs、admin/version.rs、
+/// plugin_service.rs）无需改动。
+///
+/// 与旧实现的已知行为差异（Core 语义为准，均有测试锚定）：
+/// - `v`/`V` 前缀剥离：`v2.0.1` 与 `2.0.1` 相等（旧实现靠正则截取，结果恰同）；
+/// - 任意段数：`1.2.3.4 > 1.2.3`（旧实现把两者都截成三段判等，属旧实现缺陷修复）；
+/// - 两边都非数字形状（如 `abc` vs `abd`）：旧实现双方解析失败判等，Core 按字符串
+///   字典序比较；
+/// - 预发布判定改为 token 级（`1.0.0-beta < 1.0.0` 语义不变）。
 pub fn compare_version_code(a: &str, b: &str) -> i32 {
-    let pa = parse_version_code(a);
-    let pb = parse_version_code(b);
-    match (pa, pb) {
-        (None, None) => 0,
-        (None, Some(_)) => -1,
-        (Some(_), None) => 1,
-        (Some(pa), Some(pb)) => {
-            if pa.0 != pb.0 {
-                return if pa.0 > pb.0 { 1 } else { -1 };
-            }
-            if pa.1 != pb.1 {
-                return if pa.1 > pb.1 { 1 } else { -1 };
-            }
-            if pa.2 != pb.2 {
-                return if pa.2 > pb.2 { 1 } else { -1 };
-            }
-            let a_pre = has_prerelease(a);
-            let b_pre = has_prerelease(b);
-            if a_pre != b_pre {
-                return if a_pre { -1 } else { 1 };
-            }
-            if a_pre && b_pre {
-                let an = prerelease_number(a).unwrap_or(0);
-                let bn = prerelease_number(b).unwrap_or(0);
-                if an != bn {
-                    return if an > bn { 1 } else { -1 };
-                }
-            }
-            0
-        }
+    match xianyu_core::version::compare_versions(a, b) {
+        std::cmp::Ordering::Less => -1,
+        std::cmp::Ordering::Equal => 0,
+        std::cmp::Ordering::Greater => 1,
     }
 }
 
@@ -190,5 +150,45 @@ mod tests {
         assert_eq!(cmp("2.0.1", "2.0.1-beta.9"), 1);
         assert_eq!(cmp("2.0.2", "2.0.1"), 1);
         assert_eq!(cmp("2.0.1-beta.5", "2.0.1-beta.5"), 0);
+    }
+
+    // ── 切换 Core compare_versions 后的语义差异回归锚 ──
+
+    #[test]
+    fn v_prefix_is_stripped() {
+        // 旧实现靠正则截取结果恰同；Core 显式剥 v/V 前缀。
+        assert_eq!(cmp("v2.0.1", "2.0.1"), 0);
+        assert_eq!(cmp("V 2.0.1", "2.0.1"), 0);
+        assert_eq!(cmp("v2.0.2", "2.0.1"), 1);
+    }
+
+    #[test]
+    fn arbitrary_segment_count() {
+        // 差异修复：旧实现把 1.2.3.4 截成三段与 1.2.3 判等；Core 任意段数缺段补 0。
+        assert_eq!(cmp("1.2.3.4", "1.2.3"), 1);
+        assert_eq!(cmp("1.0", "1.0.0.0"), 0);
+    }
+
+    #[test]
+    fn digit_letter_boundary_split_and_multi_separator() {
+        // Core：数字/字母边界拆分，`[._-+]` 任意混用。
+        assert_eq!(cmp("1-2-3", "1.2.3"), 0);
+        assert_eq!(cmp("1.2.3-beta_1", "1.2.3-beta.1"), 0);
+        assert_eq!(cmp("1.2.3b", "1.2.3a"), 1);
+    }
+
+    #[test]
+    fn both_non_numeric_shapes_compare_lexicographically() {
+        // 差异：旧实现双方解析失败判等；Core 按小写字符串字典序（不崩）。
+        assert_eq!(cmp("abc", "abd"), -1);
+        assert_eq!(cmp("abc", "abc"), 0);
+    }
+
+    #[test]
+    fn numeric_prerelease_tail_ordering() {
+        // token 级预发布排序，与旧实现「-后首个数字串」在常规形态下结论一致。
+        assert_eq!(cmp("1.0.0-alpha", "1.0.0-beta"), -1);
+        assert_eq!(cmp("1.0.0-alpha.1", "1.0.0-alpha"), 1);
+        assert_eq!(cmp("1.0.0-beta", "1.0.0"), -1);
     }
 }
