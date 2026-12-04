@@ -74,6 +74,49 @@
         </div>
       </div>
     </Transition>
+
+    <Transition name="fade-up" appear>
+      <div v-if="!loading" class="config-card rules-card">
+        <div class="section-title">插件格式规则</div>
+        <p class="rules-hint">
+          插件格式判定（lx / musicfree / anime 等）由内置规则与下方覆盖配置合并生效；
+          覆盖配置写入 site_configs 的 plugin_format_rules 键，留空即为内置默认。
+          保存前服务端会校验所有 pattern 正则可编译，非法正则将被拒绝。
+        </p>
+
+        <div v-if="rulesLoading" class="rules-loading">加载中...</div>
+        <template v-else>
+          <div class="rules-meta">
+            <span>当前生效规则版本：<code>{{ mergedRules?.rulesVersion || '-' }}</code></span>
+            <button class="btn-ghost" @click="toggleMergedView">
+              {{ showMerged ? '收起当前规则' : '查看当前合并规则' }}
+            </button>
+          </div>
+          <pre v-if="showMerged && mergedRules" class="rules-json readonly">{{ mergedJson }}</pre>
+
+          <label class="rules-field">
+            <span>覆盖配置（JSON，键：lxPatterns / musicfreePatterns / musicfreeExcludePatterns / animePatterns / songLevelErrorPatterns）</span>
+            <textarea
+              v-model="rulesText"
+              rows="10"
+              spellcheck="false"
+              placeholder='例如：{"lxPatterns":[{"pattern":"MY_LX_MARK","desc":"自定义 lx 特征"}]}'
+            ></textarea>
+          </label>
+          <p v-if="overrideEmpty" class="rules-note">当前未设置覆盖配置，全部使用内置默认规则。</p>
+
+          <div class="actions">
+            <button class="btn-save" :disabled="savingRules" @click="saveRules">
+              <span v-if="savingRules" class="spinner"></span>
+              {{ savingRules ? '保存中...' : '保存规则' }}
+            </button>
+            <button class="btn-cancel" :disabled="savingRules || overrideEmpty" @click="resetRules">
+              恢复内置默认
+            </button>
+          </div>
+        </template>
+      </div>
+    </Transition>
   </div>
 </template>
 
@@ -132,6 +175,7 @@ onMounted(async () => {
   icpInput.value = siteIcp.value
   psInput.value = sitePs.value
   loading.value = false
+  loadRules()
 })
 
 // ===== 备案信息 =====
@@ -151,6 +195,93 @@ async function saveBeian() {
     showToast('备案信息已更新', 'success')
   } else {
     showToast(res.msg || '保存失败')
+  }
+}
+
+// ===== 插件格式规则 =====
+const rulesLoading = ref(false)
+const savingRules = ref(false)
+const showMerged = ref(false)
+const mergedRules = ref<{
+  rulesVersion: string
+  lxPatterns: unknown[]
+  musicfreePatterns: unknown[]
+  musicfreeExcludePatterns: unknown[]
+  animePatterns: unknown[]
+  songLevelErrorPatterns: unknown[]
+} | null>(null)
+const overrideEmpty = ref(true)
+const rulesText = ref('')
+
+const mergedJson = computed(() => {
+  if (!mergedRules.value) return ''
+  return JSON.stringify(mergedRules.value, null, 2)
+})
+
+function toggleMergedView() {
+  showMerged.value = !showMerged.value
+}
+
+async function loadRules() {
+  rulesLoading.value = true
+  const res = await adminApi<{
+    merged: NonNullable<typeof mergedRules.value>
+    override: Record<string, unknown> | null
+  }>('get_plugin_format_rules')
+  rulesLoading.value = false
+  if (res.code === 200 && res.data) {
+    mergedRules.value = res.data.merged
+    const override = res.data.override
+    const hasOverride = override && typeof override === 'object' && Object.keys(override).length > 0
+    overrideEmpty.value = !hasOverride
+    rulesText.value = hasOverride ? JSON.stringify(override, null, 2) : ''
+  } else {
+    showToast(res.msg || '插件格式规则加载失败')
+  }
+}
+
+async function saveRules() {
+  let rules: Record<string, unknown>
+  const text = rulesText.value.trim()
+  if (text === '') {
+    rules = {}
+  } else {
+    try {
+      const parsed = JSON.parse(text)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        showToast('覆盖配置必须是 JSON 对象')
+        return
+      }
+      rules = parsed
+    } catch (e) {
+      showToast('JSON 解析失败：' + (e instanceof Error ? e.message : String(e)))
+      return
+    }
+  }
+  savingRules.value = true
+  const res = await adminApi<{ rulesVersion: string }>('set_plugin_format_rules', { rules })
+  savingRules.value = false
+  if (res.code === 200 && res.data) {
+    mergedRules.value = { ...mergedRules.value, ...(res.data as any) }
+    overrideEmpty.value = Object.keys(rules).length === 0
+    showToast('插件格式规则已更新', 'success')
+  } else {
+    showToast(res.msg || '保存失败')
+  }
+}
+
+async function resetRules() {
+  if (!window.confirm('确认恢复内置默认规则？将清除当前的覆盖配置。')) return
+  savingRules.value = true
+  const res = await adminApi<{ rulesVersion: string }>('set_plugin_format_rules', { reset: true })
+  savingRules.value = false
+  if (res.code === 200 && res.data) {
+    mergedRules.value = { ...mergedRules.value, ...(res.data as any) }
+    overrideEmpty.value = true
+    rulesText.value = ''
+    showToast('已恢复内置默认规则', 'success')
+  } else {
+    showToast(res.msg || '恢复失败')
   }
 }
 </script>
@@ -405,6 +536,96 @@ async function saveBeian() {
     flex-direction: column;
     align-items: flex-start;
   }
+}
+
+/* ===== 插件格式规则 ===== */
+.rules-card {
+  margin-top: 16px;
+}
+.rules-hint {
+  font-size: 12.5px;
+  color: var(--text-secondary, #8a8f99);
+  margin: 0 0 14px;
+  line-height: 1.6;
+}
+.rules-loading {
+  color: var(--text-muted);
+  font-size: 13px;
+  padding: 8px 0;
+}
+.rules-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--text-light);
+  margin-bottom: 12px;
+}
+.rules-meta code {
+  background: var(--control-bg);
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.btn-ghost {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.btn-ghost:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.rules-json {
+  margin: 0 0 14px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--control-bg);
+  font-size: 12px;
+  line-height: 1.5;
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre;
+}
+.rules-json.readonly {
+  color: var(--text-secondary, #6b7280);
+}
+.rules-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 12px;
+}
+.rules-field textarea {
+  font-weight: 500;
+  font-family: Consolas, Monaco, monospace;
+  font-size: 12.5px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-color, #e5e7eb);
+  background: var(--bg-input, #f7f8fa);
+  color: var(--text-primary, #1f2329);
+  outline: none;
+  resize: vertical;
+  transition: border-color 0.15s;
+}
+.rules-field textarea:focus {
+  border-color: var(--primary-color, #ef4444);
+}
+.rules-note {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin: 0 0 12px;
 }
 
 /* ===== 过渡动画 ===== */
