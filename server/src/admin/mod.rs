@@ -239,6 +239,7 @@ fn is_read_action(action: &str) -> bool {
             // 内容（只读）
             | "get_about_config_admin"
             | "get_site_logo"
+            | "get_plugin_format_rules"
             | "get_user_agreement_admin"
             | "get_deploy_doc_admin"
             | "list_versions"
@@ -350,6 +351,9 @@ pub async fn dispatch(action: &str, body: &str, ctx: AdminCtx, pool: &MySqlPool)
         "get_site_logo" => site_config::get_site_logo(body, &ctx, pool).await,
         "update_site_beian" => site_config::update_site_beian(body, &ctx, pool).await,
         "upload_site_logo" => site_config::upload_site_logo(body, &ctx, pool).await,
+        // 插件格式规则（站点配置页维护；只读接口复用公开下发 payload）
+        "get_plugin_format_rules" => crate::handlers::plugin_service::admin_get_plugin_format_rules(body, &ctx, pool).await,
+        "set_plugin_format_rules" => crate::handlers::plugin_service::admin_set_plugin_format_rules(body, &ctx, pool).await,
         "get_server_config_file" => config_file::get(body, &ctx, pool).await,
         "save_server_config_file" => config_file::save(body, &ctx, pool).await,
         "migrate_local_cache_to_database" => config_file::migrate_local_cache_to_database(body, &ctx).await,
