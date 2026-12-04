@@ -99,7 +99,14 @@ pub fn compute_download_ops(snapshot: &Value, local: &[LocalPlaylistReport]) -> 
             continue;
         };
 
-        let known: HashSet<&str> = report.song_hashes.iter().map(|s| s.as_str()).collect();
+        // 客户端上报的 hashes 不直接信任：仅接受 32 位小写 hex 形态（md5），
+        // 非法条目剔除（云端键由 song_diff_key 服务端校验/重算后必然是合法形态）
+        let known: HashSet<&str> = report
+            .song_hashes
+            .iter()
+            .map(|s| s.as_str())
+            .filter(|h| super::sync_merge::is_valid_song_hash_format(h))
+            .collect();
         let tombstones = tombstone_paths(cloud_pl);
 
         let add: Vec<Value> = cloud_pl
@@ -231,40 +238,53 @@ mod tests {
     fn add_songs_by_hash_with_fallback_key() {
         let snapshot = json!({"playlists": [
             {"id": "l1", "cloudId": "c1", "songs": [
-                {"path": "lx://wy/1", "song_hash": "h1"},
-                {"path": "lx://wy/2", "song_hash": "h2"},
+                {"path": "lx://wy/1", "song_hash": md5_hex("lx://wy/1")},
+                {"path": "lx://wy/2", "song_hash": md5_hex("lx://wy/2")},
                 // 无 song_hash：回退 md5(path)
                 {"path": "lx://wy/3"}
             ]}
         ]});
         // 本地已有 h1 与 md5("lx://wy/3")
         let fallback = md5_hex("lx://wy/3");
-        let hashes = ["h1", fallback.as_str()];
+        let h1 = md5_hex("lx://wy/1");
+        let hashes = [h1.as_str(), fallback.as_str()];
         let ops = compute_download_ops(&snapshot, &[report("l1", Some("c1"), &hashes)]);
         assert_eq!(ops.len(), 1);
         assert_eq!(ops[0]["type"], json!("add_songs"));
         let songs = ops[0]["songs"].as_array().unwrap();
         assert_eq!(songs.len(), 1);
-        assert_eq!(songs[0]["song_hash"], json!("h2"));
+        assert_eq!(songs[0]["song_hash"], json!(md5_hex("lx://wy/2")));
+    }
+
+    #[test]
+    fn invalid_report_hash_does_not_suppress_add() {
+        // 上报的 song_hash 非法（非 32 位小写 hex）→ 不进 known 集合，
+        // 云端歌曲即便保留该客户端值（不可重算）也不会被误判为“本地已有”
+        let snapshot = json!({"playlists": [
+            {"id": "l1", "cloudId": "c1", "songs": [{"artist": "A", "song_hash": "h1"}]}
+        ]});
+        let ops = compute_download_ops(&snapshot, &[report("l1", Some("c1"), &["h1"])]);
+        let add = ops.iter().find(|o| o["type"] == json!("add_songs")).unwrap();
+        assert_eq!(add["songs"].as_array().unwrap().len(), 1);
     }
 
     #[test]
     fn no_ops_when_in_sync() {
         let snapshot = json!({"playlists": [
             {"id": "l1", "cloudId": "c1", "cloudCoverUrl": "", "songs": [
-                {"path": "lx://wy/1", "song_hash": "h1"}
+                {"path": "lx://wy/1", "song_hash": md5_hex("lx://wy/1")}
             ]}
         ]});
-        let ops = compute_download_ops(&snapshot, &[report("l1", Some("c1"), &["h1"])]);
+        let ops = compute_download_ops(&snapshot, &[report("l1", Some("c1"), &[md5_hex("lx://wy/1").as_str()])]);
         assert!(ops.is_empty());
     }
 
     #[test]
     fn remove_songs_only_contains_tombstone_paths() {
         let snapshot = json!({"playlists": [
-            {"id": "l1", "cloudId": "c1", "songs": [{"path": "a", "song_hash": "h1"}], "deletedSongPaths": ["p1", "p2"]}
+            {"id": "l1", "cloudId": "c1", "songs": [{"path": "lx://wy/1", "song_hash": md5_hex("lx://wy/1")}], "deletedSongPaths": ["p1", "p2"]}
         ]});
-        let ops = compute_download_ops(&snapshot, &[report("l1", Some("c1"), &["h1"])]);
+        let ops = compute_download_ops(&snapshot, &[report("l1", Some("c1"), &[md5_hex("lx://wy/1").as_str()])]);
         assert_eq!(ops.len(), 1);
         assert_eq!(ops[0]["type"], json!("remove_songs"));
         assert_eq!(ops[0]["paths"], json!(["p1", "p2"]));
@@ -274,8 +294,8 @@ mod tests {
     fn tombstoned_song_not_added() {
         let snapshot = json!({"playlists": [
             {"id": "l1", "cloudId": "c1", "songs": [
-                {"path": "p1", "song_hash": "h1"},
-                {"path": "p2", "song_hash": "h2"}
+                {"path": "p1", "song_hash": md5_hex("p1")},
+                {"path": "p2", "song_hash": md5_hex("p2")}
             ], "deletedSongPaths": ["p1"]}
         ]});
         let ops = compute_download_ops(&snapshot, &[report("l1", Some("c1"), &[])]);
@@ -328,10 +348,10 @@ mod tests {
     #[test]
     fn match_by_local_id_when_cloud_id_absent_in_report() {
         let snapshot = json!({"playlists": [
-            {"id": "l1", "cloudId": "c1", "songs": [{"path": "lx://wy/1", "song_hash": "h1"}]}
+            {"id": "l1", "cloudId": "c1", "songs": [{"path": "lx://wy/1", "song_hash": md5_hex("lx://wy/1")}]}
         ]});
         // 本地歌单还没有 cloudId（新设备未上传），但本地 id 与云端存的 id 一致 → 匹配而非建单
-        let ops = compute_download_ops(&snapshot, &[report("l1", None, &["h1"])]);
+        let ops = compute_download_ops(&snapshot, &[report("l1", None, &[md5_hex("lx://wy/1").as_str()])]);
         assert!(ops.is_empty());
     }
 
@@ -340,11 +360,11 @@ mod tests {
         // 跨设备同名歌单（本地手动建、无 cloudId）：不 create 重复单，产 add_songs 绑定
         let snapshot = json!({"playlists": [
             {"id": "LA1", "cloudId": "c1", "name": "dada", "songs": [
-                {"path": "lx://wy/1", "song_hash": "h1"},
-                {"path": "lx://wy/2", "song_hash": "h2"}
+                {"path": "lx://wy/1", "song_hash": md5_hex("lx://wy/1")},
+                {"path": "lx://wy/2", "song_hash": md5_hex("lx://wy/2")}
             ]}
         ]});
-        let mut rep = report("LB1", None, &["h1"]);
+        let mut rep = report("LB1", None, &[md5_hex("lx://wy/1").as_str()]);
         rep.name = "dada".to_string();
         let ops = compute_download_ops(&snapshot, &[rep]);
         assert_eq!(ops.len(), 1);
@@ -354,7 +374,7 @@ mod tests {
         assert_eq!(ops[0]["id"], json!("LB1"));
         let songs = ops[0]["songs"].as_array().unwrap();
         assert_eq!(songs.len(), 1);
-        assert_eq!(songs[0]["song_hash"], json!("h2"));
+        assert_eq!(songs[0]["song_hash"], json!(md5_hex("lx://wy/2")));
     }
 
     #[test]
