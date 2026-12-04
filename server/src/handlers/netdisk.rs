@@ -34,17 +34,30 @@ fn host_of(url: &str) -> String {
     rest.split(['/', '?', '#']).next().unwrap_or("").to_lowercase()
 }
 
-/// 蓝奏云系域名族（lanzou* / lanzn / lanosu*，随官方换域漂移）
+/// 蓝奏云系域名族判定：优先 Core 统一解析（`xianyu_core::cloud::parser`
+/// 11 盘域名族单点，provider_id == "lanzou"），再兜底官方换域漂移域
+/// （lanosu 系）——Core 域名族尚未覆盖、Server 既有判定保留。
 pub fn is_lanzou_url(url: &str) -> bool {
+    if xianyu_core::cloud::parser::parse_share_url(url)
+        .map(|i| i.provider_id == "lanzou")
+        .unwrap_or(false)
+    {
+        return true;
+    }
     let host = host_of(url);
-    !host.is_empty()
-        && host
-            .split('.')
-            .any(|p| p.contains("lanzou") || p == "lanzn" || p.contains("lanosu"))
+    !host.is_empty() && host.split('.').any(|p| p.contains("lanosu"))
 }
 
-/// 中国移动云盘分享链接（yun.139.com/shareweb/#/w/i/{id} 或 /share/{id}）
+/// 中国移动云盘分享链接（yun.139.com/shareweb/#/w/i/{id} 或 /share/{id}）：
+/// shareweb 形态走 Core parse_share_url 的 provider_id == "mobile139" 判定；
+/// `/share/{id}` 形态 Core 域名族未覆盖（139 解析仍在用），保留既有判定。
 pub fn is_yun139_share_url(url: &str) -> bool {
+    if xianyu_core::cloud::parser::parse_share_url(url)
+        .map(|i| i.provider_id == "mobile139")
+        .unwrap_or(false)
+    {
+        return true;
+    }
     let host = host_of(url);
     host.ends_with("139.com") && (url.contains("/shareweb/") || url.contains("/share/"))
 }
@@ -176,26 +189,14 @@ fn parse_lanzou_json(text: &str) -> Option<String> {
     Some(format!("{}/file/{}", dom.trim_end_matches('/'), file.trim_start_matches('/')))
 }
 
-/// 从分享页 HTML 提取文件大小（meta「文件大小：18.3 M」），返回字节数
+/// 从分享页 HTML 提取文件大小（meta「文件大小：18.3 M」），返回字节数。
+/// 解析内核复用 Core `xianyu_core::cloud::lanzou::parse_meta_page_size`
+/// （与桌面/移动端单点对齐），这里只做 i64 → u64 的正值收口。
 fn lanzou_page_size(html: &str) -> Option<u64> {
-    const KEY: &str = "文件大小";
-    let idx = html.find(KEY)?;
-    let rest = &html[idx + KEY.len()..];
-    let rest = rest.trim_start_matches(|c: char| c == '：' || c == ':' || c.is_whitespace());
-    let num_end = rest
-        .find(|c: char| !c.is_ascii_digit() && c != '.')
-        .unwrap_or(rest.len());
-    let num: f64 = rest[..num_end].parse().ok()?;
-    let unit = rest[num_end..].trim_start().to_lowercase();
-    let mult: f64 = if unit.starts_with('g') {
-        1024.0 * 1024.0 * 1024.0
-    } else if unit.starts_with('k') {
-        1024.0
-    } else {
-        1024.0 * 1024.0
-    };
-    let bytes = (num * mult) as u64;
-    if bytes > 0 { Some(bytes) } else { None }
+    match xianyu_core::cloud::lanzou::parse_meta_page_size(html) {
+        Some(bytes) if bytes > 0 => Some(bytes as u64),
+        _ => None,
+    }
 }
 
 /// 混合式解析，两种页面形态：
@@ -558,6 +559,81 @@ async fn probe_direct_size(direct: &str) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
+    use super::{is_lanzou_url, is_yun139_share_url, lanzou_page_size};
+
+    // ── 域名判定（Core parse_share_url provider_id 判定 + 漂移域兜底） ──
+
+    #[test]
+    fn lanzou_domain_family_via_core_parser() {
+        // Core 11 盘域名族单点：lanzou[a-z]?.com + lanz(n|vf|pv|ou?i|ou?u|ou?x|ou?e).
+        for host in ["lanzoui", "lanzn", "lanzvf", "lanzpv", "lanzou", "lanzouu", "lanzoux"] {
+            assert!(
+                is_lanzou_url(&format!("https://{host}.com/s/abc123")),
+                "host={host}"
+            );
+        }
+        assert!(is_lanzou_url("https://lanzn.org/#/s/xyz789"));
+        // 非分享路径形态不误判为蓝奏（Core 解析需要 /s/ 或 #/s/）
+        assert!(!is_lanzou_url("https://lanzoui.com/other"));
+        // 漂移域 lanosu 系：Core 域名族外，Server 宽松判定兜底
+        assert!(is_lanzou_url("https://lanosu.com/s/abc123"));
+        assert!(!is_lanzou_url("https://pan.baidu.com/s/1abc"));
+        assert!(!is_lanzou_url(""));
+    }
+
+    #[test]
+    fn parse_share_url_representative_providers() {
+        use xianyu_core::cloud::parser::parse_share_url;
+        // 各盘代表性用例（从 Core parser 测试精选，锚定 Server 侧依赖的 API 形态）
+        let baidu = parse_share_url("https://pan.baidu.com/s/1AbC_d-9?pwd=xy12").unwrap();
+        assert_eq!(baidu.provider_id, "baidu");
+        assert_eq!(baidu.share_id, "AbC_d-9");
+        assert_eq!(baidu.passcode.as_deref(), Some("xy12"));
+
+        let quark = parse_share_url("https://pan.quark.cn/s/abc123#访问码:xy99").unwrap();
+        assert_eq!(quark.provider_id, "quark");
+        assert_eq!(quark.passcode.as_deref(), Some("xy99"));
+
+        let e189 = parse_share_url("https://cloud.189.cn/t/AbCdEf?accessCode=8899").unwrap();
+        assert_eq!(e189.provider_id, "ecloud189");
+        assert_eq!(e189.passcode.as_deref(), Some("8899"));
+
+        let p139 = parse_share_url("https://yun.139.com/shareweb/#/w/i/abcDEF123").unwrap();
+        assert_eq!(p139.provider_id, "mobile139");
+        assert_eq!(p139.share_id, "abcDEF123");
+
+        let lz = parse_share_url("https://lanzoui.com/s/abc123?pwd=lz99").unwrap();
+        assert_eq!(lz.provider_id, "lanzou");
+        assert_eq!(lz.passcode.as_deref(), Some("lz99"));
+
+        assert!(parse_share_url("https://example.com/s/xxx").is_none());
+    }
+
+
+    #[test]
+    fn yun139_share_forms() {
+        assert!(is_yun139_share_url("https://yun.139.com/shareweb/#/w/i/abcDEF123"));
+        assert!(is_yun139_share_url("https://yun.139.com/shareweb/#/w/i/ShArE99?pwd=1"));
+        // /share/{id} 形态：Core 域名族未覆盖，保留既有判定
+        assert!(is_yun139_share_url("https://yun.139.com/share/abc123"));
+        assert!(!is_yun139_share_url("https://yun.139.com/other"));
+        assert!(!is_yun139_share_url("https://pan.baidu.com/share/abc"));
+    }
+
+    // ── 分享页 meta 大小解析（Core parse_meta_page_size 内核） ──
+
+    #[test]
+    fn meta_page_size_extraction() {
+        let html = r#"<meta name="description" content="文件大小：18.3 M" />"#;
+        assert_eq!(lanzou_page_size(html), Some(19_188_940));
+        assert_eq!(lanzou_page_size("文件大小:2.5 G"), Some(2_684_354_560));
+        assert_eq!(lanzou_page_size("文件大小：800 K"), Some(819_200));
+        // 「B」等未列单位按 M 处理（Core 与旧实现逐行同语义）
+        assert_eq!(lanzou_page_size("文件大小：512 B"), Some(536_870_912));
+        assert_eq!(lanzou_page_size("文件大小：0 M"), None);
+        assert_eq!(lanzou_page_size("没有大小标注"), None);
+    }
+
     /// 真实链路验证：NETDISK_TEST_URL / NETDISK_TEST_PWD 环境变量提供分享链接与密码。
     /// 蓝奏云应解析出直链；139 分享下载强制登录（匿名 presentURL 多为空），
     /// 解析失败时由 /api/dl 兜底 302 回分享页，本测试对 139 允许失败但打印原因。
