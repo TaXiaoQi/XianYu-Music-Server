@@ -2,6 +2,7 @@ pub mod auth;
 pub mod email_auth;
 pub mod helpers;
 pub mod netdisk;
+pub mod plugin_service;
 pub mod playlist;
 pub mod recommend;
 pub mod reporting;
@@ -138,6 +139,11 @@ pub async fn dispatch(action: &str, body: &str, ctx: ReqCtx, pool: &MySqlPool) -
         "plugin_sync_upload_batch" => sync::plugin_sync_upload_batch(body, ctx, pool).await,
         "plugin_sync_download" => sync::plugin_sync_download(body, ctx, pool).await,
         "plugin_sync_delete" => sync::plugin_sync_delete(body, ctx, pool).await,
+        // 插件服务（格式判定 / 订阅解析 / 更新检查 / 格式规则下发）
+        "plugin_format_detect" => plugin_service::plugin_format_detect(body, ctx, pool).await,
+        "plugin_subscription_resolve" => plugin_service::plugin_subscription_resolve(body, ctx, pool).await,
+        "plugin_update_check" => plugin_service::plugin_update_check(body, ctx, pool).await,
+        "plugin_format_rules" => plugin_service::plugin_format_rules(body, ctx, pool).await,
         "settings_sync_upload" => sync::settings_sync_upload(body, ctx, pool).await,
         "settings_sync_download" => sync::settings_sync_download(body, ctx, pool).await,
         "favorites_sync_upload" => sync::favorites_sync_upload(body, ctx, pool).await,
