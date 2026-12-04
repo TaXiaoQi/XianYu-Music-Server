@@ -44,21 +44,99 @@ fn re_is(pattern: &'static str, text: &str) -> bool {
     re(pattern).map(|r| r.is_match(text)).unwrap_or(false)
 }
 
-/// MusicFree 特征：module.exports 赋值 / exports.default / platform+search 同现
-fn has_musicfree_feature(s: &str) -> bool {
-    if re_is(r"\bmodule\.exports\s*[.=]", s) {
-        return true;
+/// 单条规则：pattern 命中，且 require（可选）也命中才算有效
+fn rule_item_matches(item: &Value, s: &str) -> bool {
+    let pattern = item.get("pattern").and_then(Value::as_str).unwrap_or("");
+    if pattern.is_empty() {
+        return false;
     }
-    if re_is(r"\bexports\s*\.\s*default\s*=", s) {
-        return true;
+    let Ok(rx) = Regex::new(pattern) else { return false };
+    if !rx.is_match(s) {
+        return false;
     }
-    re_is(r#"\bplatform\s*[=:]\s*['"]"#, s)
-        && (re_is(r#"\bsearch\s*[=:]\s*function"#, s) || re_is(r#"\.search\s*=\s*(async\s+)?\("#, s))
+    if let Some(req) = item.get("require").and_then(Value::as_str).filter(|r| !r.is_empty()) {
+        match Regex::new(req) {
+            Ok(rx2) => return rx2.is_match(s),
+            Err(_) => return false,
+        }
+    }
+    true
 }
 
-/// anime 规范特征：声明 "animemusic/1" 协议版本
-fn has_anime_feature(s: &str) -> bool {
-    re_is(r#"["']animemusic/1["']"#, s)
+/// 规则数组：任一条目命中即视为命中
+fn rule_set_matches(rules: &Value, s: &str) -> bool {
+    rules.as_array().map(|arr| arr.iter().any(|it| rule_item_matches(it, s))).unwrap_or(false)
+}
+
+/// MusicFree 特征（内置默认）：module.exports 赋值 / exports.default / platform+search 同现
+fn musicfree_pattern_rules() -> Value {
+    json!([
+        { "pattern": "\\bmodule\\.exports\\s*[.=]", "desc": "module.exports 赋值" },
+        { "pattern": "\\bexports\\s*\\.\\s*default\\s*=", "desc": "exports.default 赋值" },
+        { "pattern": "\\bplatform\\s*[=:]\\s*['\"]", "desc": "platform 属性（需与 search 特征同现）", "require": "\\bsearch\\s*[=:]\\s*function|\\.search\\s*=\\s*(async\\s+)?\\(" },
+    ])
+}
+
+/// lx 判定排除特征（内置默认）：与 MusicFree 特征一致，命中时不判定为 lx
+fn musicfree_exclude_pattern_rules() -> Value {
+    musicfree_pattern_rules()
+}
+
+/// anime 规范特征（内置默认）：声明 "animemusic/1" 协议版本
+fn anime_pattern_rules() -> Value {
+    json!([
+        { "pattern": "[\"']animemusic/1[\"']", "desc": "animemusic/1 协议声明" },
+    ])
+}
+
+/// 格式判定规则集：内置默认 + site_configs `plugin_format_rules` 覆盖合并
+/// （覆盖项按键整体替换同名默认数组）
+#[derive(Clone, Debug)]
+pub struct FormatRules {
+    lx: Value,
+    musicfree: Value,
+    musicfree_exclude: Value,
+    anime: Value,
+}
+
+fn built_in_format_rules() -> FormatRules {
+    FormatRules {
+        lx: lx_pattern_rules(),
+        musicfree: musicfree_pattern_rules(),
+        musicfree_exclude: musicfree_exclude_pattern_rules(),
+        anime: anime_pattern_rules(),
+    }
+}
+
+/// 合并覆盖：override 里出现的数组键整体替换内置默认
+pub fn merge_format_rules(override_cfg: &Value) -> FormatRules {
+    let mut rules = built_in_format_rules();
+    let take = |rules: &mut Value, key: &str| {
+        if let Some(v) = override_cfg.get(key).filter(|v| v.is_array()) {
+            *rules = v.clone();
+        }
+    };
+    take(&mut rules.lx, "lxPatterns");
+    take(&mut rules.musicfree, "musicfreePatterns");
+    take(&mut rules.musicfree_exclude, "musicfreeExcludePatterns");
+    take(&mut rules.anime, "animePatterns");
+    rules
+}
+
+impl FormatRules {
+    fn is_musicfree(&self, s: &str) -> bool {
+        rule_set_matches(&self.musicfree, s)
+    }
+    fn is_anime(&self, s: &str) -> bool {
+        rule_set_matches(&self.anime, s)
+    }
+    fn is_lx(&self, s: &str) -> bool {
+        // 先按排除特征剔除 MusicFree，再按 lx 规则依次匹配
+        if rule_set_matches(&self.musicfree_exclude, s) {
+            return false;
+        }
+        rule_set_matches(&self.lx, s)
+    }
 }
 
 /// Baka V2：剥 BOM/\r 后首行精确等于 `// @baka-provider 2`
@@ -68,59 +146,30 @@ pub fn is_baka_v2_script(script: &str) -> bool {
     first.replace('\r', "") == BAKA_V2_MARKER
 }
 
-/// lx 判定（对齐 lxPluginEngineBase.ts:167-195 / plugin_engine.dart:87-113）：
-/// 先排除 MusicFree 特征，再按 lx.on / EVENT_NAMES / globalThis.lx /
-/// unicode 转义变体 / VM 加壳头部常量（ikun 等加密音源）依次匹配
+/// lx 判定（内置规则；对齐 lxPluginEngineBase.ts:167-195 / plugin_engine.dart:87-113）
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn is_lx_script(script: &str) -> bool {
-    let s = script.trim();
-    if has_musicfree_feature(s) {
-        return false;
-    }
-    if re_is(r"\blx\s*\.\s*(on|send)\s*\(", s) {
-        return true;
-    }
-    if re_is(r"EVENT_NAMES\s*\.\s*request", s) {
-        return true;
-    }
-    if re_is(r#"globalThis\s*\[\s*['"]lx['"]\s*\]"#, s) {
-        return true;
-    }
-    if re_is(r"globalThis\s*\.\s*lx\b", s) {
-        return true;
-    }
-    if s.contains("globalThis") && re_is(r"\bEVENT_NAMES\b", s) {
-        return true;
-    }
-    // 重度混淆增强
-    if s.contains("SERVER_SCRIPT_CONFIG") {
-        return true;
-    }
-    if re_is(r"\\u0053\\u0043\\u0052\\u0049\\u0050\\u0054\\u005f\\u004d\\u0044\\u0035", s) {
-        return true;
-    }
-    if re_is(r"\\u006c\\u0078", s) && re_is(r"\\u0067\\u006c\\u006f\\u0062\\u0061\\u006c\\u0054\\u0068\\u0069\\u0073", s) {
-        return true;
-    }
-    // 新一代 VM 加壳混淆（ikun 等）：脚本体被字节码隐藏，头部保留明文模板常量
-    if s.contains("SCRIPT_MD5") || re_is(r"MUSIC_QUALITY\s*=", s) {
-        return true;
-    }
-    false
+    built_in_format_rules().is_lx(script.trim())
 }
 
-/// 格式判定：baka_v2 / lx / musicfree / anime / unknown
+/// 格式判定：baka_v2 / lx / musicfree / anime / unknown（内置规则）
 pub fn detect_format(script: &str) -> &'static str {
+    detect_format_with(script, &built_in_format_rules())
+}
+
+/// 格式判定（内置 + site_configs 覆盖合并后的规则）
+pub fn detect_format_with(script: &str, rules: &FormatRules) -> &'static str {
     if is_baka_v2_script(script) {
         return "baka_v2";
     }
-    if is_lx_script(script) {
+    let s = script.trim();
+    if rules.is_lx(s) {
         return "lx";
     }
-    let s = script.trim();
-    if has_musicfree_feature(s) {
+    if rules.is_musicfree(s) {
         return "musicfree";
     }
-    if has_anime_feature(s) {
+    if rules.is_anime(s) {
         return "anime";
     }
     "unknown"
@@ -158,10 +207,45 @@ pub fn parse_script_header(script: &str) -> (String, String, String) {
     (name, version, author)
 }
 
-/// 判定 + 头部信息一次完成
+/// MusicFree 插件版本提取（对齐 plugin_updates.dart:75-86 _extractMusicFreeVersion）：
+/// 版本写在 module.exports 对象属性里，优先 `[{,] version : '...'` 取最后一个；
+/// 兼容单/双引号与模板串；无对象属性形态时退回 `version = '...'` 首个匹配
+pub fn extract_musicfree_version(script: &str) -> String {
+    static RX_PROP: OnceLock<Regex> = OnceLock::new();
+    static RX_ANY: OnceLock<Regex> = OnceLock::new();
+    let rx_prop = RX_PROP.get_or_init(|| Regex::new(r#"[{,]\s*version\s*:\s*['"`]([^'"`\n]+)['"`]"#).expect("x"));
+    if let Some(m) = rx_prop.captures_iter(script).last() {
+        return m.get(1).map(|x| x.as_str().trim().to_string()).unwrap_or_default();
+    }
+    let rx_any = RX_ANY.get_or_init(|| Regex::new(r#"\bversion\s*[=:]\s*['"`]([^'"`\n]+)['"`]"#).expect("x"));
+    rx_any.captures(script)
+        .and_then(|m| m.get(1))
+        .map(|x| x.as_str().trim().to_string())
+        .unwrap_or_default()
+}
+
+/// MusicFree 插件源地址提取（对齐 plugin_updates.dart:88-99 _extractMusicFreeSrcUrl）
+pub fn extract_musicfree_src_url(script: &str) -> String {
+    static RX_PROP: OnceLock<Regex> = OnceLock::new();
+    static RX_ANY: OnceLock<Regex> = OnceLock::new();
+    let rx_prop = RX_PROP.get_or_init(|| Regex::new(r#"[{,]\s*srcUrl\s*:\s*['"`]([^'"`\n]+)['"`]"#).expect("x"));
+    if let Some(m) = rx_prop.captures_iter(script).last() {
+        return m.get(1).map(|x| x.as_str().trim().to_string()).unwrap_or_default();
+    }
+    let rx_any = RX_ANY.get_or_init(|| Regex::new(r#"\bsrcUrl\s*[=:]\s*['"`]([^'"`\n]+)['"`]"#).expect("x"));
+    rx_any.captures(script)
+        .and_then(|m| m.get(1))
+        .map(|x| x.as_str().trim().to_string())
+        .unwrap_or_default()
+}
+
+/// 判定 + 头部信息一次完成（MF 插件版本在 module.exports 对象属性里时同样能取到）
 pub fn detect_script(script: &str) -> Value {
     let format = detect_format(script);
-    let (name, version, author) = parse_script_header(script);
+    let (name, mut version, author) = parse_script_header(script);
+    if version.is_empty() && format == "musicfree" {
+        version = extract_musicfree_version(script);
+    }
     json!({ "format": format, "name": name, "version": version, "author": author })
 }
 
@@ -250,7 +334,7 @@ fn item_platform(item: &Value) -> String {
 /// providers/platforms/data 键下的数组（数据对象再向下探一层）
 fn extract_package_items(v: &Value) -> Vec<Value> {
     const KEYS: &[&str] = &[
-        "plugins", "plugin", "packages", "items", "providers", "platforms", "data",
+        "plugins", "plugin", "packages", "items", "providers", "platforms", "sources", "data",
     ];
     let mut out = Vec::new();
     if let Some(arr) = v.as_array() {
@@ -296,7 +380,7 @@ async fn fetch_script_sample(url: &str) -> Result<String, String> {
 }
 
 /// 包项 → 响应条目：补全 url（bakav2 拼包），抓采样判定 format / apiVersion
-async fn enrich_item(item: &Value, sub_url: &str) -> Value {
+async fn enrich_item(item: &Value, sub_url: &str, rules: &FormatRules) -> Value {
     let mut url = item.get("url").and_then(Value::as_str).unwrap_or("").trim().to_string();
     let platform = item_platform(item);
     if url.is_empty() && is_bakav2_sub_url(sub_url) {
@@ -321,7 +405,7 @@ async fn enrich_item(item: &Value, sub_url: &str) -> Value {
     let mut api_version = item.get("apiVersion").and_then(Value::as_i64).unwrap_or(0);
     if valid_http_url(&url) {
         if let Ok(sample) = fetch_script_sample(&url).await {
-            format = detect_format(&sample);
+            format = detect_format_with(&sample, rules);
         }
     }
     if api_version == 0 {
@@ -338,18 +422,18 @@ async fn enrich_item(item: &Value, sub_url: &str) -> Value {
 }
 
 /// 解析订阅清单（含 8 分钟缓存 + 60 秒负缓存）
-async fn resolve_subscription(url: &str) -> Result<Vec<Value>, String> {
+async fn resolve_subscription(url: &str, rules: &FormatRules) -> Result<Vec<Value>, String> {
     let url = url.trim();
     let key = format!("sub|{url}");
     if let Some(cached) = sub_cache_lookup(&key) {
         return cached;
     }
-    let result = fetch_subscription_items(url).await;
+    let result = fetch_subscription_items(url, rules).await;
     sub_cache_store(&key, result.clone());
     result
 }
 
-async fn fetch_subscription_items(url: &str) -> Result<Vec<Value>, String> {
+async fn fetch_subscription_items(url: &str, rules: &FormatRules) -> Result<Vec<Value>, String> {
     let client = reqwest::Client::builder()
         .user_agent(BROWSER_UA)
         .timeout(std::time::Duration::from_secs(12))
@@ -372,25 +456,31 @@ async fn fetch_subscription_items(url: &str) -> Result<Vec<Value>, String> {
     }
     let mut items = Vec::with_capacity(raw_items.len());
     for item in &raw_items {
-        items.push(enrich_item(item, url).await);
+        items.push(enrich_item(item, url, rules).await);
     }
     Ok(items)
 }
 
 // ===================== action: plugin_format_detect =====================
 
-pub async fn plugin_format_detect(body: &str, ctx: ReqCtx, _pool: &MySqlPool) -> Response {
+pub async fn plugin_format_detect(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Response {
     let data = parse_body(body);
     let script = str_of(&data, "script");
     if script.trim().is_empty() {
         return ctx.err(400, "缺少 script 参数");
     }
-    ctx.ok("ok", detect_script(&script))
+    let rules = load_format_rules(pool).await;
+    let format = detect_format_with(&script, &rules);
+    let (name, mut version, author) = parse_script_header(&script);
+    if version.is_empty() && format == "musicfree" {
+        version = extract_musicfree_version(&script);
+    }
+    ctx.ok("ok", json!({ "format": format, "name": name, "version": version, "author": author }))
 }
 
 // ===================== action: plugin_subscription_resolve =====================
 
-pub async fn plugin_subscription_resolve(body: &str, ctx: ReqCtx, _pool: &MySqlPool) -> Response {
+pub async fn plugin_subscription_resolve(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Response {
     let data = parse_body(body);
     let url = str_of(&data, "url").trim().to_string();
     if !valid_http_url(&url) {
@@ -399,7 +489,8 @@ pub async fn plugin_subscription_resolve(body: &str, ctx: ReqCtx, _pool: &MySqlP
     if !rate_allow(&ctx.client_ip) {
         return ctx.err(429, "请求过于频繁，请稍后再试");
     }
-    match resolve_subscription(&url).await {
+    let rules = load_format_rules(pool).await;
+    match resolve_subscription(&url, &rules).await {
         Ok(items) => {
             let is_bakav2 = is_bakav2_sub_url(&url);
             ctx.ok("ok", json!({ "isBakav2": is_bakav2, "items": items }))
@@ -429,12 +520,40 @@ pub fn decide_update(cur_format: &str, new_format: &str, cur_version: &str, new_
     (compare_version_code(new_version, cur_version) > 0, format_changed)
 }
 
-/// 在订阅条目里匹配本插件：url 与 srcUrl 相同，或条目名与插件 id 相名
-fn match_sub_item(items: &[Value], src_url: &str, plugin_id: &str) -> Option<Value> {
+/// URL 匹配辅助：去掉 `?` 及其后的 query 部分（对齐客户端 _stripUrlQuery 语义）
+pub fn strip_url_query(url: &str) -> &str {
+    match url.find('?') {
+        Some(idx) => &url[..idx],
+        None => url,
+    }
+}
+
+/// 在订阅条目里匹配本插件（顺序）：
+/// 1. srcUrl 与条目 url 精确相同 → 去 query 后相同（C：URL 匹配漂移兜底）
+/// 2. 请求携带的插件显示名 name 与条目 name 精确相同（B：MF 的 id 是脚本 sha256，
+///    不能拿 id 匹配条目名；未携带 name 时行为与旧版一致）
+/// 3. 条目名与插件 id 相同（向后兼容旧客户端）
+fn match_sub_item(items: &[Value], src_url: &str, plugin_name: &str, plugin_id: &str) -> Option<Value> {
     let src = src_url.trim();
     if !src.is_empty() {
         if let Some(hit) = items.iter().find(|it| {
             it.get("url").and_then(Value::as_str).map(|u| u.trim() == src).unwrap_or(false)
+        }) {
+            return Some(hit.clone());
+        }
+        if let Some(hit) = items.iter().find(|it| {
+            it.get("url")
+                .and_then(Value::as_str)
+                .map(|u| strip_url_query(u.trim()) == strip_url_query(src) && !strip_url_query(src).is_empty())
+                .unwrap_or(false)
+        }) {
+            return Some(hit.clone());
+        }
+    }
+    let name = plugin_name.trim();
+    if !name.is_empty() {
+        if let Some(hit) = items.iter().find(|it| {
+            it.get("name").and_then(Value::as_str).map(|n| n.trim() == name).unwrap_or(false)
         }) {
             return Some(hit.clone());
         }
@@ -449,7 +568,7 @@ fn match_sub_item(items: &[Value], src_url: &str, plugin_id: &str) -> Option<Val
     None
 }
 
-pub async fn plugin_update_check(body: &str, ctx: ReqCtx, _pool: &MySqlPool) -> Response {
+pub async fn plugin_update_check(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Response {
     let data = parse_body(body);
     let plugins: Vec<Value> = data
         .get("plugins")
@@ -462,9 +581,13 @@ pub async fn plugin_update_check(body: &str, ctx: ReqCtx, _pool: &MySqlPool) -> 
     if plugins.len() > UPDATE_CHECK_MAX {
         return ctx.err(400, "单次最多检查 50 个插件");
     }
+    let rules = load_format_rules(pool).await;
     let mut results = Vec::with_capacity(plugins.len());
     for p in &plugins {
         let id = str_of(p, "id");
+        // 契约扩展：plugins[].name（客户端插件显示名，可选）。MF 插件的 id 是脚本
+        // sha256，服务端用 name 匹配订阅条目；未下发时回退 id 比对（向后兼容）。
+        let plugin_name = str_of(p, "name");
         let cur_version = str_of(p, "version");
         let cur_format = str_of(p, "format");
         let sub_url = str_of(p, "subscriptionUrl").trim().to_string();
@@ -474,8 +597,8 @@ pub async fn plugin_update_check(body: &str, ctx: ReqCtx, _pool: &MySqlPool) -> 
         let mut update_url = String::new();
         let mut sub_version = String::new();
         if valid_http_url(&sub_url) {
-            if let Ok(items) = resolve_subscription(&sub_url).await {
-                if let Some(hit) = match_sub_item(&items, &src_url, &id) {
+            if let Ok(items) = resolve_subscription(&sub_url, &rules).await {
+                if let Some(hit) = match_sub_item(&items, &src_url, &plugin_name, &id) {
                     update_url = hit.get("url").and_then(Value::as_str).unwrap_or("").to_string();
                     sub_version = hit.get("version").and_then(Value::as_str).unwrap_or("").to_string();
                 }
@@ -491,9 +614,15 @@ pub async fn plugin_update_check(body: &str, ctx: ReqCtx, _pool: &MySqlPool) -> 
         let mut format_changed = false;
         if valid_http_url(&update_url) {
             if let Ok(sample) = fetch_script_sample(&update_url).await {
-                new_format = detect_format(&sample).to_string();
+                new_format = detect_format_with(&sample, &rules).to_string();
                 let (_, header_version, _) = parse_script_header(&sample);
-                new_version = if header_version.is_empty() { sub_version } else { header_version };
+                // MF 插件版本写在 module.exports 对象属性里，头部注释没有时补提取
+                new_version = if header_version.is_empty() {
+                    let mf_version = extract_musicfree_version(&sample);
+                    if mf_version.is_empty() { sub_version } else { mf_version }
+                } else {
+                    header_version
+                };
                 let (hu, fc) = decide_update(&cur_format, &new_format, &cur_version, &new_version);
                 has_update = hu;
                 format_changed = fc;
@@ -546,30 +675,128 @@ fn song_level_error_rules() -> Value {
     ])
 }
 
+/// 读取合并后的格式规则：内置默认 + site_configs `plugin_format_rules` 覆盖
+pub async fn load_format_rules(pool: &MySqlPool) -> FormatRules {
+    match crate::site_config_store::get_json(pool, "plugin_format_rules", None).await {
+        Some(override_cfg) => merge_format_rules(&override_cfg),
+        None => built_in_format_rules(),
+    }
+}
+
 /// 规则下发：内置常量为默认值，site_configs `plugin_format_rules` 可由管理端覆盖；
 /// rulesVersion 取规则内容哈希，客户端据此决定是否刷新本地缓存
 pub async fn plugin_format_rules(_body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Response {
-    let mut lx = lx_pattern_rules();
-    let mut song_errors = song_level_error_rules();
-    if let Some(override_cfg) = crate::site_config_store::get_json(pool, "plugin_format_rules", None).await {
-        if let Some(v) = override_cfg.get("lxPatterns").filter(|v| v.is_array()) {
-            lx = v.clone();
+    let payload = build_format_rules_payload(pool).await;
+    ctx.ok("ok", payload)
+}
+
+/// 构建合并后的规则下发 payload（公开接口与管理端只读接口共用）
+pub async fn build_format_rules_payload(pool: &MySqlPool) -> Value {
+    let override_cfg = crate::site_config_store::get_json(pool, "plugin_format_rules", None).await;
+    let rules = override_cfg.as_ref().map(merge_format_rules).unwrap_or_else(built_in_format_rules);
+    let song_errors = override_cfg
+        .as_ref()
+        .and_then(|o| o.get("songLevelErrorPatterns").filter(|v| v.is_array()).cloned())
+        .unwrap_or_else(song_level_error_rules);
+    let canonical = json!({
+        "lx": rules.lx,
+        "musicfree": rules.musicfree,
+        "musicfreeExclude": rules.musicfree_exclude,
+        "anime": rules.anime,
+        "song": song_errors,
+        "baka": BAKA_V2_MARKER,
+    });
+    let rules_version = sha256_hex(canonical.to_string().as_bytes())[..12].to_string();
+    json!({
+        "rulesVersion": rules_version,
+        "lxPatterns": rules.lx,
+        "musicfreePatterns": rules.musicfree,
+        "musicfreeExcludePatterns": rules.musicfree_exclude,
+        "animePatterns": rules.anime,
+        "bakaV2Marker": BAKA_V2_MARKER,
+        "songLevelErrorPatterns": song_errors,
+    })
+}
+
+// ===================== 管理端 action（plugin_format_rules 维护） =====================
+
+/// 管理端只读：当前生效的合并后规则 + 管理端覆盖配置原文
+pub async fn admin_get_plugin_format_rules(_body: &str, _ctx: &crate::admin::AdminCtx, pool: &MySqlPool) -> Response {
+    let payload = build_format_rules_payload(pool).await;
+    let override_cfg = crate::site_config_store::get_json(pool, "plugin_format_rules", None).await
+        .unwrap_or(Value::Null);
+    crate::admin::ok("ok", json!({ "merged": payload, "override": override_cfg }))
+}
+
+/// 管理端写入：body.rules 为覆盖配置对象（校验非法正则并拒绝）；
+/// body.reset = true 时清空该键（恢复内置默认）
+pub async fn admin_set_plugin_format_rules(body: &str, ctx: &crate::admin::AdminCtx, pool: &MySqlPool) -> Response {
+    let data = parse_body(body);
+    let reset = data.get("reset").and_then(Value::as_bool).unwrap_or(false);
+    if reset {
+        if let Err(e) = sqlx::query("DELETE FROM site_configs WHERE `key` = ?")
+            .bind("plugin_format_rules")
+            .execute(pool)
+            .await
+        {
+            return crate::admin::err(500, &format!("恢复默认失败: {e}"));
         }
-        if let Some(v) = override_cfg.get("songLevelErrorPatterns").filter(|v| v.is_array()) {
-            song_errors = v.clone();
+        crate::admin::log_operation(pool, ctx, "恢复插件格式规则内置默认", "站点配置", "plugin_format_rules").await;
+        return crate::admin::ok("已恢复内置默认规则", build_format_rules_payload(pool).await);
+    }
+    let Some(rules) = data.get("rules").cloned() else {
+        return crate::admin::err(400, "缺少 rules 参数");
+    };
+    if let Err(e) = validate_plugin_format_rules(&rules) {
+        return crate::admin::err(400, &format!("规则校验失败: {e}"));
+    }
+    if let Err(e) = crate::site_config_store::set_json(pool, "plugin_format_rules", &rules).await {
+        return crate::admin::err(500, &format!("保存失败: {e}"));
+    }
+    crate::admin::log_operation(pool, ctx, "更新插件格式规则", "站点配置", "plugin_format_rules").await;
+    crate::admin::ok("插件格式规则已更新", build_format_rules_payload(pool).await)
+}
+
+// ===================== 规则校验（管理端保存用） =====================
+
+/// 可覆盖的规则键（值必须是对象数组，每项含可编译的 pattern）
+const RULE_OVERRIDE_KEYS: &[&str] = &[
+    "lxPatterns",
+    "musicfreePatterns",
+    "musicfreeExcludePatterns",
+    "animePatterns",
+    "songLevelErrorPatterns",
+];
+
+/// 校验管理端提交的 plugin_format_rules 覆盖配置：
+/// 允许的键 + 数组 + 每项 pattern 必须可编译（require 同样校验）。
+/// 返回 Err(错误说明) 表示非法，拒绝入库。
+pub fn validate_plugin_format_rules(cfg: &Value) -> Result<(), String> {
+    let Value::Object(map) = cfg else {
+        return Err("plugin_format_rules 必须是 JSON 对象".to_string());
+    };
+    for (key, val) in map {
+        if !RULE_OVERRIDE_KEYS.contains(&key.as_str()) {
+            return Err(format!("不支持的规则键: {key}"));
+        }
+        let Some(arr) = val.as_array() else {
+            return Err(format!("{key} 必须是数组"));
+        };
+        for (i, item) in arr.iter().enumerate() {
+            let Some(pattern) = item.get("pattern").and_then(Value::as_str).filter(|p| !p.is_empty()) else {
+                return Err(format!("{key}[{i}] 缺少 pattern"));
+            };
+            if let Err(e) = Regex::new(pattern) {
+                return Err(format!("{key}[{i}] 正则无法编译: {e}"));
+            }
+            if let Some(req) = item.get("require").and_then(Value::as_str).filter(|r| !r.is_empty()) {
+                if let Err(e) = Regex::new(req) {
+                    return Err(format!("{key}[{i}] require 正则无法编译: {e}"));
+                }
+            }
         }
     }
-    let canonical = json!({ "lx": lx, "song": song_errors, "baka": BAKA_V2_MARKER });
-    let rules_version = sha256_hex(canonical.to_string().as_bytes())[..12].to_string();
-    ctx.ok(
-        "ok",
-        json!({
-            "rulesVersion": rules_version,
-            "lxPatterns": lx,
-            "bakaV2Marker": BAKA_V2_MARKER,
-            "songLevelErrorPatterns": song_errors,
-        }),
-    )
+    Ok(())
 }
 
 // ===================== 测试 =====================
@@ -777,14 +1004,182 @@ mod tests {
             json!({"name": "my-plugin", "url": "https://x.com/p2.js"}),
         ];
         assert_eq!(
-            match_sub_item(&items, "https://x.com/p1.js", "my-plugin")
+            match_sub_item(&items, "https://x.com/p1.js", "", "my-plugin")
                 .unwrap()["name"],
             "其他"
         );
         assert_eq!(
-            match_sub_item(&items, "", "my-plugin").unwrap()["url"],
+            match_sub_item(&items, "", "", "my-plugin").unwrap()["url"],
             "https://x.com/p2.js"
         );
-        assert!(match_sub_item(&items, "", "none").is_none());
+        assert!(match_sub_item(&items, "", "", "none").is_none());
+    }
+
+    // ---------- MF 版本提取（module.exports 对象属性） ----------
+
+    #[test]
+    fn extract_mf_version_from_module_exports() {
+        let s = "const config = { platform: 'kw', version: '1.2.3', srcUrl: 'https://a.com/x.js' }; module.exports = config;";
+        assert_eq!(extract_musicfree_version(s), "1.2.3");
+        assert_eq!(extract_musicfree_src_url(s), "https://a.com/x.js");
+    }
+
+    #[test]
+    fn extract_mf_version_real_script_shape() {
+        let s = "module.exports = {\n  platform: 'netease',\n  version: '0.4.0',\n  author: 'xxx',\n  srcUrl: 'https://cdn.example.com/plugin.js',\n  imports: {...}\n};";
+        assert_eq!(extract_musicfree_version(s), "0.4.0");
+        assert_eq!(extract_musicfree_src_url(s), "https://cdn.example.com/plugin.js");
+    }
+
+    #[test]
+    fn extract_mf_version_last_property_wins() {
+        // 与客户端一致：取最后一个 version 属性
+        let s = "{ version: '1.0.0', ... } ... { version: '2.1.0' }";
+        assert_eq!(extract_musicfree_version(s), "2.1.0");
+    }
+
+    #[test]
+    fn extract_mf_version_quote_variants_and_template() {
+        assert_eq!(extract_musicfree_version("{ version: \"3.0.1\" }"), "3.0.1");
+        assert_eq!(extract_musicfree_version("version = '4.5.6';"), "4.5.6");
+        // 模板串
+        assert_eq!(extract_musicfree_version("{ version: `5.0.0-beta.1` }"), "5.0.0-beta.1");
+        // 头部注释里的 @version 不该被误取
+        let s = "/*\n * @version 9.9.9\n */\nmodule.exports = { version: '1.0.1' };";
+        assert_eq!(extract_musicfree_version(s), "1.0.1");
+    }
+
+    #[test]
+    fn extract_mf_version_missing() {
+        assert_eq!(extract_musicfree_version("console.log(1)"), "");
+        assert_eq!(extract_musicfree_src_url("module.exports = {}"), "");
+    }
+
+    #[test]
+    fn detect_script_mf_version_from_exports() {
+        let s = "module.exports = { platform: 'kw', version: '1.3.5' };";
+        let v = detect_script(s);
+        assert_eq!(v["format"], "musicfree");
+        assert_eq!(v["version"], "1.3.5");
+    }
+
+    // ---------- 订阅匹配：name 字段与去 query URL ----------
+
+    #[test]
+    fn match_sub_item_prefers_request_name_over_id() {
+        // MF 场景：id 是 sha256，客户端补发显示名 name
+        let items = vec![json!({"name": "网易云音源", "url": "https://x.com/ne.js"})];
+        let hit = match_sub_item(&items, "", "网易云音源", "deadbeef").unwrap();
+        assert_eq!(hit["url"], "https://x.com/ne.js");
+    }
+
+    #[test]
+    fn match_sub_item_falls_back_to_id_without_name() {
+        // 向后兼容：没有 name 字段时仍按条目名 == id 匹配
+        let items = vec![json!({"name": "legacy-id", "url": "https://x.com/old.js"})];
+        let hit = match_sub_item(&items, "", "", "legacy-id").unwrap();
+        assert_eq!(hit["url"], "https://x.com/old.js");
+        // name 与 id 都不命中
+        assert!(match_sub_item(&items, "", "别的名字", "deadbeef").is_none());
+    }
+
+    #[test]
+    fn strip_url_query_matches() {
+        assert_eq!(strip_url_query("https://x.com/a.js?token=1&t=2"), "https://x.com/a.js");
+        assert_eq!(strip_url_query("https://x.com/a.js"), "https://x.com/a.js");
+        assert_eq!(strip_url_query("?abc"), "");
+    }
+
+    #[test]
+    fn match_sub_item_url_without_query() {
+        let items = vec![json!({"name": "x", "url": "https://x.com/a.js?t=1"})];
+        // 精确相同
+        assert!(match_sub_item(&items, "https://x.com/a.js?t=1", "", "").is_some());
+        // srcUrl 带 query、条目不带（或反之）：去 query 二级匹配
+        assert!(match_sub_item(&items, "https://x.com/a.js?v=2", "", "").is_some());
+        let items2 = vec![json!({"name": "x", "url": "https://x.com/a.js"})];
+        assert!(match_sub_item(&items2, "https://x.com/a.js?t=1", "", "").is_some());
+        // 路径不同不能靠去 query 命中
+        assert!(match_sub_item(&items, "https://x.com/b.js?t=1", "", "").is_none());
+    }
+
+    // ---------- 格式规则覆盖合并 ----------
+
+    #[test]
+    fn merge_format_rules_overrides_and_keeps_defaults() {
+        // 覆盖 lxPatterns 与 animePatterns；musicfree 键缺省时保持内置
+        let override_cfg = json!({
+            "lxPatterns": [{ "pattern": "MY_CUSTOM_LX_MARK" }],
+            "animePatterns": [{ "pattern": "ANIME_PROTO_V2" }]
+        });
+        let rules = merge_format_rules(&override_cfg);
+        assert_eq!(detect_format_with("MY_CUSTOM_LX_MARK", &rules), "lx");
+        // 内置 lx 特征被覆盖后不再命中
+        assert_ne!(detect_format_with("lx.on('request')", &rules), "lx");
+        assert_eq!(detect_format_with("ANIME_PROTO_V2", &rules), "anime");
+        // musicfree 内置默认保留
+        assert_eq!(detect_format_with("module.exports = {}", &rules), "musicfree");
+    }
+
+    #[test]
+    fn merge_format_rules_musicfree_exclude() {
+        // 排除特征覆盖：命中排除特征时不判 lx
+        let override_cfg = json!({
+            "musicfreeExcludePatterns": [{ "pattern": "NOT_LX_ENGINE" }]
+        });
+        let rules = merge_format_rules(&override_cfg);
+        assert_eq!(detect_format_with("NOT_LX_ENGINE lx.on('x')", &rules), "unknown");
+        // musicfree 特征仍按默认（未被排除干扰）
+        assert_eq!(detect_format_with("module.exports = {}", &rules), "musicfree");
+    }
+
+    #[test]
+    fn merge_format_rules_ignores_non_array() {
+        let rules = merge_format_rules(&json!({ "lxPatterns": "bad" }));
+        assert_eq!(detect_format_with("lx.on('request')", &rules), "lx");
+    }
+
+    #[test]
+    fn rule_item_invalid_regex_never_matches() {
+        assert!(!rule_item_matches(&json!({ "pattern": "([" }), "anything"));
+        assert!(!rule_item_matches(&json!({}), "anything"));
+        assert!(rule_item_matches(&json!({ "pattern": "abc", "require": "def" }), "abcdef"));
+        assert!(!rule_item_matches(&json!({ "pattern": "abc", "require": "xyz" }), "abcdef"));
+    }
+
+    #[test]
+    fn format_rules_payload_keys_shape() {
+        // 下发 payload 键齐全（含 musicfree / anime / 排除特征）
+        let rules = built_in_format_rules();
+        let payload = json!({
+            "lxPatterns": rules.lx,
+            "musicfreePatterns": rules.musicfree,
+            "musicfreeExcludePatterns": rules.musicfree_exclude,
+            "animePatterns": rules.anime,
+        });
+        for k in ["lxPatterns", "musicfreePatterns", "musicfreeExcludePatterns", "animePatterns"] {
+            assert!(payload.get(k).and_then(Value::as_array).map(|a| !a.is_empty()).unwrap_or(false), "{k} 缺失或为空");
+        }
+    }
+
+    // ---------- 正则校验（管理端保存规则用） ----------
+
+    #[test]
+    fn validate_plugin_format_rules_rejects_invalid_regex() {
+        assert!(validate_plugin_format_rules(&json!({
+            "lxPatterns": [{ "pattern": "ok" }]
+        })).is_ok());
+        let err = validate_plugin_format_rules(&json!({
+            "lxPatterns": [{ "pattern": "([" }]
+        })).unwrap_err();
+        assert!(err.contains("正则"));
+        // pattern 缺失同样拒绝
+        assert!(validate_plugin_format_rules(&json!({
+            "musicfreePatterns": [{ "desc": "no pattern" }]
+        })).is_err());
+        // 非数组值拒绝
+        assert!(validate_plugin_format_rules(&json!({ "animePatterns": "x" })).is_err());
+        // 空对象（恢复默认的清空写法）合法
+        assert!(validate_plugin_format_rules(&json!({})).is_ok());
     }
 }
