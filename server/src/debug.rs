@@ -957,20 +957,6 @@ pub fn handle_admin_api(action: &str) -> Response {
         "save_user_agreement" => admin::ok("本地调试模式：用户协议已模拟保存", user_agreement()),
         "get_deploy_doc_admin" => admin::ok("ok", deploy_doc()),
         "save_deploy_doc" => admin::ok("本地调试模式：部署文档已模拟保存", deploy_doc()),
-        "list_versions" => admin::ok("ok", json!({
-            "total": 1,
-            "total_pages": 1,
-            "list": [{
-                "id": 1,
-                "app_name": "弦予音乐",
-                "version_code": "0.0.0-debug",
-                "download_url": "",
-                "update_content": "本地调试版本数据",
-                "status": "normal",
-                "file_size": 0,
-                "created_at": now_string()
-            }]
-        })),
         "list_announcements" => admin::ok("ok", json!([{
             "id": "debug",
             "title": "本地调试公告",

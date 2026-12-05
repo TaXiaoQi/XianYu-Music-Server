@@ -24,7 +24,6 @@ pub mod logs;
 pub mod playlist;
 pub mod prettyid;
 pub mod proxy;
-pub mod share;
 pub mod site_config;
 pub mod source;
 pub mod theme;
@@ -219,13 +218,11 @@ fn is_read_action(action: &str) -> bool {
     matches!(
         action,
         "admin_logout"
-            // 个人（含账号自助：改密/改登录信息/上传头像/改用户名，仅作用于自身）
-            | "get_account_info"
+            // 个人（含账号自助：改密/上传头像，仅作用于自身）
             | "change_password"
             | "change_login"
             | "list_password_targets"
             | "upload_admin_avatar"
-            | "change_username"
             // 概览 / 用户
             | "dashboard_stats"
             | "get_users"
@@ -242,7 +239,6 @@ fn is_read_action(action: &str) -> bool {
             | "get_plugin_format_rules"
             | "get_user_agreement_admin"
             | "get_deploy_doc_admin"
-            | "list_versions"
             | "get_desktop_version"
             | "list_beta_testers"
             | "get_beta_tester_detail"
@@ -254,15 +250,12 @@ fn is_read_action(action: &str) -> bool {
             | "get_fallback_config"
             | "get_fallback_signer_status"
             // 审核 / 反馈（只读）
-            | "list_avatar_pending"
-            | "list_nickname_pending"
             | "list_audit_records"
             | "list_feedback"
             | "get_feedback_detail"
             | "list_recycle_bin"
             | "feedback_admin_stats"
             // 日志类一律不放行（报错日志/登录日志等涉密读取，访客及低级别不可见）
-            | "view_share_detail"
             | "get_user_playlists"
             | "get_user_favorites"
     )
@@ -304,8 +297,6 @@ fn is_audit_action(action: &str) -> bool {
             | "test_banned_words"
             | "get_captcha_config"
             | "save_captcha_config"
-            | "get_turnstile_config"
-            | "save_turnstile_config"
     )
 }
 
@@ -344,8 +335,6 @@ pub async fn dispatch(action: &str, body: &str, ctx: AdminCtx, pool: &MySqlPool)
         "change_login" => auth::change_login(body, &ctx, pool).await,
         "list_password_targets" => auth::list_password_targets(body, &ctx, pool).await,
         "upload_admin_avatar" => account::upload_admin_avatar(body, &ctx, pool).await,
-        "change_username" => account::change_username(body, &ctx, pool).await,
-        "get_account_info" => account::get_account_info(body, &ctx, pool).await,
         "get_about_config_admin" => about::get(body, &ctx, pool).await,
         "save_about_config" => about::save(body, &ctx, pool).await,
         "get_site_logo" => site_config::get_site_logo(body, &ctx, pool).await,
@@ -356,7 +345,6 @@ pub async fn dispatch(action: &str, body: &str, ctx: AdminCtx, pool: &MySqlPool)
         "set_plugin_format_rules" => crate::handlers::plugin_service::admin_set_plugin_format_rules(body, &ctx, pool).await,
         "get_server_config_file" => config_file::get(body, &ctx, pool).await,
         "save_server_config_file" => config_file::save(body, &ctx, pool).await,
-        "migrate_local_cache_to_database" => config_file::migrate_local_cache_to_database(body, &ctx).await,
         "get_user_agreement_admin" => agreement::get(body, &ctx, pool).await,
         "save_user_agreement" => agreement::save(body, &ctx, pool).await,
         "get_deploy_doc_admin" => deploy_doc::get(body, &ctx, pool).await,
@@ -368,11 +356,8 @@ pub async fn dispatch(action: &str, body: &str, ctx: AdminCtx, pool: &MySqlPool)
         "change_admin_role" => admins::change_admin_role(body, &ctx, pool).await,
         // users
         "toggle_user_status" => users::toggle_user_status(body, &ctx, pool).await,
-        "batch_toggle_user_status" => users::batch_toggle_user_status(body, &ctx, pool).await,
         "delete_user" => users::delete_user(body, &ctx, pool).await,
         "add_user" => users::add_user(body, &ctx, pool).await,
-        "set_user_master_quota" => users::set_user_master_quota(body, &ctx, pool).await,
-        "batch_set_master_quota" => users::batch_set_master_quota(body, &ctx, pool).await,
         "delete_user_avatar" => users::delete_user_avatar(body, &ctx, pool).await,
         "change_user_nickname" => users::change_user_nickname(body, &ctx, pool).await,
         "set_user_password" => users::set_user_password(body, &ctx, pool).await,
@@ -442,17 +427,12 @@ pub async fn dispatch(action: &str, body: &str, ctx: AdminCtx, pool: &MySqlPool)
         "batch_delete_feedback" => feedback::batch_delete_feedback(body, &ctx, pool).await,
         "list_recycle_bin" => feedback::list_recycle_bin(body, &ctx, pool).await,
         "restore_feedback" => feedback::restore_feedback(body, &ctx, pool).await,
-        "view_share_detail" => share::view_share_detail(body, &ctx, pool).await,
-        "delete_expired_shares" => share::delete_expired_shares(body, &ctx, pool).await,
         // source / prettyid
         "get_source_config" => source::get_source(body, &ctx, pool).await,
         "toggle_source" => source::toggle_source(body, &ctx, pool).await,
         // version / wallpaper / announcement
-        "list_versions" => version::list_versions(body, &ctx, pool).await,
-        "add_version" => version::add_version(body, &ctx, pool).await,
-        "update_version" => version::update_version(body, &ctx, pool).await,
-        "change_version_status" => version::change_version_status(body, &ctx, pool).await,
-        "delete_version" => version::delete_version(body, &ctx, pool).await,
+        // 注：旧版本表 app_versions 管理路径（list/add/update/change_status/delete_version）
+        // 已删除；get_desktop_version 等桌面端路径与用户端读取路径保留。
         "get_desktop_version" => version::get_desktop_version(body, &ctx, pool).await,
         "save_desktop_version" => version::save_desktop_version(body, &ctx, pool).await,
         "upload_package" => version::upload_package(body, &ctx, pool).await,
@@ -489,8 +469,6 @@ pub async fn dispatch(action: &str, body: &str, ctx: AdminCtx, pool: &MySqlPool)
         "get_fallback_signer_status" => fallback::signer_status(body, &ctx, pool).await,
         "switch_fallback_signer_key" => fallback::signer_switch(body, &ctx, pool).await,
         // audit (avatar / nickname / notification email)
-        "list_avatar_pending" => audit::list_avatar_pending(body, &ctx, pool).await,
-        "list_nickname_pending" => audit::list_nickname_pending(body, &ctx, pool).await,
         "list_audit_records" => audit::list_audit_records(body, &ctx, pool).await,
         "approve_avatar" => audit::approve_avatar(body, &ctx, pool).await,
         "reject_avatar" => audit::reject_avatar(body, &ctx, pool).await,
@@ -511,12 +489,9 @@ pub async fn dispatch(action: &str, body: &str, ctx: AdminCtx, pool: &MySqlPool)
         "import_admin_emails" => email::import_admin_emails(body, &ctx, pool).await,
         "get_notification_modules" => email::get_notification_modules(body, &ctx, pool).await,
         "update_notification_modules" => email::update_notification_modules(body, &ctx, pool).await,
-        "email_users_list" => email::email_users_list(body, &ctx, pool).await,
-        "email_users_toggle" => email::email_users_toggle(body, &ctx, pool).await,
-        "email_users_delete" => email::email_users_delete(body, &ctx, pool).await,
-        "email_users_logs" => email::email_users_logs(body, &ctx, pool).await,
-        "email_users_stats" => email::email_users_stats(body, &ctx, pool).await,
         // email API config
+        // 注：邮箱测试用户管理（email_users_*，email_test_users/email_test_logs/email_test_codes 表）
+        // 已删除；email_test_* 表保留（只标注，无写入方属可接受状态）。
         "get_email_config" => email::get_email_config(body, &ctx, pool).await,
         "update_email_config" => email::update_email_config(body, &ctx, pool).await,
         "test_email_config" => email::test_email_config(body, &ctx, pool).await,
@@ -549,17 +524,14 @@ pub async fn dispatch(action: &str, body: &str, ctx: AdminCtx, pool: &MySqlPool)
         "get_webhook_config" => commtool::get_webhook_config(body, &ctx, pool).await,
         "save_webhook_config" => commtool::save_webhook_config(body, &ctx, pool).await,
         "test_webhook" => commtool::test_webhook(body, &ctx, pool).await,
-        // captcha config
+        // captcha config（get/save_turnstile_config 为旧名，已删除）
         "get_captcha_config" => turnstile::get_captcha_config(body, &ctx, pool).await,
         "save_captcha_config" => turnstile::save_captcha_config(body, &ctx, pool).await,
-        "get_turnstile_config" => turnstile::get_turnstile_config(body, &ctx, pool).await,
-        "save_turnstile_config" => turnstile::save_turnstile_config(body, &ctx, pool).await,
         // playlist
         "delete_user_playlist" => playlist::delete_user_playlist(body, &ctx, pool).await,
         "delete_empty_favorite_playlists" => playlist::delete_empty_favorite_playlists(body, &ctx, pool).await,
         // proxy
         "proxy_api_test" => proxy::proxy_api_test(body, &ctx, pool).await,
-        "proxy_app_api_test" => proxy::proxy_app_api_test(body, &ctx, pool).await,
         _ => err(404, "未知操作"),
     }
 }

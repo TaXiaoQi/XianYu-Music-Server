@@ -91,7 +91,3 @@ pub async fn proxy_api_test(body: &str, ctx: &AdminCtx, _pool: &MySqlPool) -> Re
         Err(e) => { tracing::error!("请求失败: {e}"); err(500, "请求失败") },
     }
 }
-
-pub async fn proxy_app_api_test(body: &str, ctx: &AdminCtx, _pool: &MySqlPool) -> Response {
-    proxy_api_test(body, ctx, _pool).await
-}

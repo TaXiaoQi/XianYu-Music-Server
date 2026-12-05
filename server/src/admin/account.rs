@@ -5,66 +5,6 @@ use sqlx::Row;
 
 use super::{err, int_of, log_operation, ok, str_of, AdminCtx};
 
-pub async fn get_account_info(_body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Response {
-    let row = sqlx::query("SELECT id, username, email, avatar_url, role, status, created_at, updated_at FROM admin_users WHERE id = ?")
-        .bind(ctx.id)
-        .fetch_optional(pool)
-        .await
-        .ok()
-        .flatten();
-    let Some(admin) = row else {
-        return err(404, "管理员不存在");
-    };
-    let username: String = admin.get("username");
-    let email: String = admin.get("email");
-    let avatar_url: String = admin.get("avatar_url");
-    let role: String = admin.get("role");
-    let status: i32 = admin.get("status");
-    let created_at: Option<chrono::NaiveDateTime> = admin.get("created_at");
-    let updated_at: Option<chrono::NaiveDateTime> = admin.get("updated_at");
-    let created_at_str = created_at
-        .map(|t| t.format("%Y-%m-%d %H:%M:%S").to_string())
-        .unwrap_or_default();
-    let updated_at_str = updated_at
-        .map(|t| t.format("%Y-%m-%d %H:%M:%S").to_string())
-        .unwrap_or_default();
-
-    let operation_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM admin_operation_log WHERE admin_id = ?")
-        .bind(ctx.id)
-        .fetch_one(pool)
-        .await
-        .unwrap_or(0);
-
-    let last_login: Option<(String, String)> = sqlx::query("SELECT ip, created_at FROM admin_login_log WHERE admin_id = ? ORDER BY id DESC LIMIT 1")
-        .bind(ctx.id)
-        .fetch_optional(pool)
-        .await
-        .ok()
-        .flatten()
-        .map(|r| {
-            let ip: String = r.get("ip");
-            let t: Option<chrono::NaiveDateTime> = r.get("created_at");
-            let t_str = t
-                .map(|t| t.format("%Y-%m-%d %H:%M:%S").to_string())
-                .unwrap_or_default();
-            (ip, t_str)
-        });
-
-    ok("ok", json!({
-        "id": ctx.id,
-        "username": username,
-        "email": email,
-        "avatar_url": avatar_url,
-        "role": role,
-        "status": status,
-        "created_at": created_at_str,
-        "updated_at": updated_at_str,
-        "operation_count": operation_count,
-        "last_login_ip": last_login.as_ref().map(|(ip, _)| ip.as_str()).unwrap_or("未知"),
-        "last_login_time": last_login.as_ref().map(|(_, t)| t.as_str()).unwrap_or("未知"),
-    }))
-}
-
 pub async fn upload_admin_avatar(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Response {
     let data: serde_json::Value = serde_json::from_str(body).unwrap_or(serde_json::Value::Null);
     let mut target_id = int_of(&data, "admin_id");
@@ -165,42 +105,6 @@ fn save_admin_avatar_png(bytes: &[u8], target: &std::path::Path) -> bool {
     resized
         .write_to(&mut std::io::BufWriter::new(file), image::ImageFormat::Png)
         .is_ok()
-}
-
-pub async fn change_username(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Response {
-    let data: serde_json::Value = serde_json::from_str(body).unwrap_or(serde_json::Value::Null);
-    let new_username = str_of(&data, "new_username").trim().to_string();
-    let admin_id = int_of(&data, "admin_id");
-    if new_username.is_empty() {
-        return err(400, "用户名不能为空");
-    }
-    let target_id = if admin_id > 0 { admin_id } else { ctx.id };
-    if target_id != ctx.id && ctx.role != "super_admin" {
-        return err(403, "仅超级管理员可以修改其他管理员用户名");
-    }
-    let exists = sqlx::query("SELECT id FROM admin_users WHERE username = ? AND id != ?")
-        .bind(&new_username)
-        .bind(target_id)
-        .fetch_optional(pool)
-        .await
-        .ok()
-        .flatten()
-        .is_some();
-    if exists {
-        return err(400, "用户名已存在");
-    }
-    let _ = sqlx::query("UPDATE admin_users SET username = ? WHERE id = ?")
-        .bind(&new_username)
-        .bind(target_id)
-        .execute(pool)
-        .await;
-    let target_username: String = sqlx::query_scalar("SELECT username FROM admin_users WHERE id = ?")
-        .bind(target_id)
-        .fetch_one(pool)
-        .await
-        .unwrap_or_default();
-    log_operation(pool, ctx, "修改用户名", &target_username, &format!("id={}", target_id)).await;
-    ok("用户名修改成功", serde_json::Value::Null)
 }
 
 pub async fn change_user_email(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Response {

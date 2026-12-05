@@ -605,6 +605,8 @@ static TABLE_STATEMENTS: &[&str] = &[
             KEY `idx_email` (`email`),
             KEY `idx_created_at` (`created_at`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+        // 只读标注：music_source_config 表保留——admin get/toggle_source 与用户端
+        // get_source_status 仍在读写，不动。
         "CREATE TABLE IF NOT EXISTS `music_source_config` (
             `id` int(11) NOT NULL AUTO_INCREMENT,
             `source_name` varchar(64) NOT NULL DEFAULT '',
@@ -922,6 +924,8 @@ static TABLE_STATEMENTS: &[&str] = &[
             UNIQUE KEY `uk_ciyuanxi_id` (`ciyuanxi_id`),
             KEY `idx_assigned_user_id` (`assigned_user_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+        // 只读标注：master_quota_usage_log 表保留——用户端 deduct_master_quota 扣减
+        // 流水与 admin 数据分组清理仍在使用；仅管理端写入入口已随死 action 删除。
         "CREATE TABLE IF NOT EXISTS `master_quota_usage_log` (
             `id` bigint(20) NOT NULL AUTO_INCREMENT,
             `ciyuanxi_id` varchar(32) NOT NULL DEFAULT '',

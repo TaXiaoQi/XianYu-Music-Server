@@ -4,9 +4,9 @@ mod account;
 mod device;
 
 pub use account::{
-    add_user, batch_set_master_quota, batch_toggle_user_status, change_user_nickname, delete_user,
+    add_user, change_user_nickname, delete_user,
     delete_user_avatar, delete_user_sync_playlist, get_user_favorites, get_user_playlists,
-    get_user_plugins, get_user_stats, get_users, replace_user_id_to_ciyuanxi, set_user_master_quota,
+    get_user_plugins, get_user_stats, get_users, replace_user_id_to_ciyuanxi,
     set_user_password, toggle_user_status,
 };
 pub use device::{

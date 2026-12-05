@@ -137,11 +137,3 @@ pub async fn save_captcha_config(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -
 
     ok("人机验证配置已保存", Value::Null)
 }
-
-pub async fn get_turnstile_config(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Response {
-    get_captcha_config(body, ctx, pool).await
-}
-
-pub async fn save_turnstile_config(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Response {
-    save_captcha_config(body, ctx, pool).await
-}
