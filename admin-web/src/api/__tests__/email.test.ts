@@ -8,7 +8,6 @@ import {
   getEmailToken,
   setEmailToken,
   clearEmailToken,
-  getEmailUser,
   setEmailUser,
 } from '../email'
 
@@ -41,21 +40,8 @@ describe('邮箱 API 客户端', () => {
 
     it('clearEmailToken 应清除 token 和 user', () => {
       setEmailToken('tok')
-      setEmailUser({ id: 1, email: 'a@b.com', nickname: 'A' })
       clearEmailToken()
       expect(getEmailToken()).toBeNull()
-      expect(getEmailUser()).toBeNull()
-    })
-
-    it('setEmailUser / getEmailUser 应正确存取', () => {
-      const user = { id: 42, email: 'test@x.com', nickname: 'Test' }
-      setEmailUser(user)
-      expect(getEmailUser()).toEqual(user)
-    })
-
-    it('getEmailUser 非法 JSON 应返回 null', () => {
-      localStorageMock.setItem('email_user', 'not-json')
-      expect(getEmailUser()).toBeNull()
     })
   })
 

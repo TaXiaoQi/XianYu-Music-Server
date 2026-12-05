@@ -11,9 +11,3 @@ export function toMobilePath(path: string): string {
   if (path === '/' || path === '/dashboard') return '/m/dashboard'
   return `/m${path}`
 }
-
-export function toDesktopPath(path: string): string {
-  if (!path.startsWith('/m')) return path
-  const next = path.replace(/^\/m/, '') || '/dashboard'
-  return next === '/' ? '/dashboard' : next
-}
