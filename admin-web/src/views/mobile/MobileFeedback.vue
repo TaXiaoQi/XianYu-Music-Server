@@ -529,7 +529,18 @@ import { onMounted, onUnmounted, ref, computed } from 'vue'
 import { adminApi, showToast, getAdminUser } from '@/api/client'
 import { mobileConfirm, mobileActionMenu, mobileInfo, removeBackdropBlur } from '@/utils/mobileDialog'
 import { fmtTime } from '@/utils/time'
-import { formatOsVersion } from '@/utils/osVersion'
+import {
+  completedOf,
+  collaboratorsOf,
+  deviceIcon,
+  deviceInfoText,
+  formatLogSize,
+  hasAllLogs,
+  hasErrorLogs,
+  isBeta,
+  platformLabel,
+  statusLabel,
+} from '@/composables/feedback/shared'
 import './MobilePage.css'
 
 const currentAdminName = getAdminUser()?.username || ''
@@ -537,22 +548,7 @@ function isMineFeedback(f: any): boolean {
   return !!f.assignee && f.assignee === currentAdminName
 }
 
-// ===== 协同功能辅助 =====
-function parseJsonArray(v: string | null | undefined): any[] {
-  if (!v) return []
-  try {
-    const arr = JSON.parse(v)
-    return Array.isArray(arr) ? arr : []
-  } catch {
-    return []
-  }
-}
-function collaboratorsOf(f: any): string[] {
-  return parseJsonArray(f.collaborators).filter((c): c is string => typeof c === 'string')
-}
-function completedOf(f: any): Array<{ admin: string; note?: string }> {
-  return parseJsonArray(f.completed_by).filter((c): c is { admin: string; note?: string } => !!c && typeof c.admin === 'string')
-}
+// ===== 协同功能辅助（parseJsonArray/collaboratorsOf/completedOf 复用 composables/feedback/shared） =====
 function isCollaborator(f: any): boolean {
   return collaboratorsOf(f).includes(currentAdminName)
 }
@@ -610,9 +606,6 @@ async function openSortMenu() {
   }
 }
 
-const statusMap: Record<string, string> = { pending: '待处理', processing: '处理中', resolved: '已解决', rejected: '已拒绝' }
-const statusLabel = (s: string) => statusMap[s] || s
-
 const stats = ref({ total: 0, pending: 0, processing: 0, resolved: 0, rejected: 0 })
 
 const filteredList = computed(() => {
@@ -668,26 +661,6 @@ function resolveImagesOf(f: any): string[] {
     return Array.isArray(arr) ? arr.filter((u: string) => typeof u === 'string' && (u.startsWith('http') || u.startsWith('/'))).map(normalizeImgUrl) : []
   } catch { return [] }
 }
-function deviceIcon(f: any): 'desktop' | 'mobile' | 'watch' {
-  if (f.platform === 'mobile') return 'mobile'
-  if (f.platform === 'watch') return 'watch'
-  return 'desktop'
-}
-function deviceInfoText(f: any): string {
-  const brand = f.device_brand || ''
-  const model = f.device_model || ''
-  const os = f.os_version || ''
-  const arch = f.architecture || ''
-  const machine = f.machine_name || ''
-  if (!brand && !model && !os && !arch && !machine) return ''
-  const parts: string[] = []
-  const dev = `${brand && model && brand !== model ? brand + ' · ' : ''}${model}`
-  if (dev.trim()) parts.push(dev.trim())
-  if (os) parts.push(formatOsVersion(os))
-  if (arch) parts.push(arch)
-  if (machine) parts.push('主机 ' + machine)
-  return parts.join(' ｜ ')
-}
 
 // ===== 日志 =====
 const logVisible = ref(false)
@@ -695,15 +668,6 @@ const logTarget = ref<any>(null)
 const logLoading = ref(false)
 const activeLogTab = ref<'error' | 'all'>('error')
 const currentLogText = computed(() => (logTarget.value ? (activeLogTab.value === 'error' ? (logTarget.value.error_logs || '') : (logTarget.value.all_logs || '')) : ''))
-function formatLogSize(chars?: number | string): string {
-  const n = Number(chars || 0)
-  if (n <= 0) return ''
-  if (n < 1024) return `${n} 字`
-  return `${(n / 1024).toFixed(1)}K 字`
-}
-function truthyFlag(value: unknown): boolean { return value === true || value === 1 || value === '1' }
-function hasErrorLogs(item: any): boolean { return truthyFlag(item.has_error_logs) || !!item.error_logs }
-function hasAllLogs(item: any): boolean { return truthyFlag(item.has_all_logs) || !!item.all_logs }
 async function openLogModal(item: any) {
   logVisible.value = true
   logTarget.value = item
@@ -918,11 +882,7 @@ async function confirmReject() {
   } else { showToast(res.msg || '操作失败') }
 }
 
-// ===== 内测申请（feedback_type='beta'）：仅有同意/拒绝两种处理 =====
-function isBeta(f: any): boolean {
-  return f?.category !== 'appeal' && f?.feedback_type === 'beta'
-}
-
+// ===== 内测申请（feedback_type='beta'）：仅有同意/拒绝两种处理（isBeta 复用 shared） =====
 const betaApproveVisible = ref(false)
 const betaApproveTarget = ref<any>(null)
 const betaApproveNote = ref('')
@@ -1011,14 +971,6 @@ const createSaving = ref(false)
 const createNotify = ref(false)
 const fileInput = ref<HTMLInputElement | null>(null)
 
-const platformMap: Record<string, string> = {
-  desktop: '桌面版',
-  mobile: '移动版',
-  watch: '腕上版',
-}
-function platformLabel(p: string): string {
-  return platformMap[p] || ''
-}
 function openCreate() {
   createType.value = ''; createPlatform.value = ''
   createContent.value = ''
