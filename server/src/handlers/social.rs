@@ -324,35 +324,6 @@ pub async fn submit_appeal(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Respons
     }
 }
 
-pub async fn check_ciyuanxi_id(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Response {
-    let data = parse_body(body);
-    if data.is_null() {
-        return ctx.err(400, "参数错误");
-    }
-    let mut identifier = str_of(&data, "ciyuanxi_id");
-    if identifier.is_empty() {
-        identifier = str_of(&data, "user_id");
-    }
-    if identifier.is_empty() {
-        return ctx.err(400, "用户标识不能为空");
-    }
-    let row = sqlx::query("SELECT id, ciyuanxi_id FROM app_users WHERE id = ? OR ciyuanxi_id = ? LIMIT 1")
-        .bind(&identifier)
-        .bind(&identifier)
-        .fetch_optional(pool)
-        .await
-        .ok()
-        .flatten();
-    match row {
-        Some(r) => {
-            let user_id: i64 = r.get("id");
-            let ciyuanxi_id: String = r.get("ciyuanxi_id");
-            ctx.json(200, "ok", Some(json!({ "user_id": user_id, "ciyuanxi_id": ciyuanxi_id })))
-        }
-        None => ctx.err(404, "用户不存在"),
-    }
-}
-
 pub async fn get_my_feedback_notifications(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Response {
     let data = parse_body(body);
     if data.is_null() {

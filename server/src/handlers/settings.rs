@@ -8,17 +8,6 @@ use crate::handlers::helpers::{extract_id, parse_body, str_of, validate_ciyuanxi
 use crate::handlers::TODAY_CN;
 use crate::response::ReqCtx;
 
-const SETTINGS_FIELDS: [&str; 8] = [
-    "stream_cache_enabled",
-    "startup_play_enabled",
-    "bluetooth_lyric_enabled",
-    "download_lyric_enabled",
-    "download_cover_enabled",
-    "download_artist_enabled",
-    "search_board_enabled",
-    "page_animation_enabled",
-];
-
 pub async fn get_user_info(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Response {
     let data = parse_body(body);
     let ciyuanxi_id = extract_id(&data);
@@ -113,73 +102,6 @@ fn default_settings() -> Value {
         "page_animation_enabled": 1,
         "default_quality": "standard"
     })
-}
-
-pub async fn update_user_settings(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Response {
-    let data = parse_body(body);
-    let ciyuanxi_id = extract_id(&data);
-    if ciyuanxi_id.is_empty() {
-        return ctx.err(400, "弦予号不能为空");
-    }
-    let _ = sqlx::query("INSERT INTO user_settings (ciyuanxi_id) VALUES (?) ON DUPLICATE KEY UPDATE ciyuanxi_id = ciyuanxi_id")
-        .bind(&ciyuanxi_id)
-        .execute(pool)
-        .await;
-
-    let mut sets = vec![];
-    for field in SETTINGS_FIELDS.iter() {
-        if let Some(v) = data.get(*field) {
-            let val = async_of_i64(v);
-            sets.push(format!("`{}` = {}", field, val));
-        }
-    }
-    if let Some(v) = data.get("default_quality") {
-        if let Some(q) = v.as_str() {
-            let valid = [
-                "low", "standard", "high", "super", "ciyuanxi_master", "zhen_master",
-                "panorama_master", "ai_master", "exclusive_ai_master",
-            ];
-            if valid.contains(&q) {
-                sets.push(format!("`default_quality` = '{}'", q));
-            }
-        }
-    }
-    if sets.is_empty() {
-        return ctx.err(400, "没有需要更新的字段");
-    }
-    let sql = format!("UPDATE user_settings SET {} WHERE ciyuanxi_id = ?", sets.join(", "));
-    let result = sqlx::query(&sql).bind(&ciyuanxi_id).execute(pool).await;
-    match result {
-        Ok(_) => ctx.ok_empty("ok"),
-        Err(e) => { tracing::error!("服务器错误: {e}"); ctx.err(500, "服务器错误") },
-    }
-}
-
-fn async_of_i64(v: &Value) -> i64 {
-    match v {
-        Value::Number(n) => {
-            if n.as_i64().unwrap_or(0) != 0 {
-                1
-            } else {
-                0
-            }
-        }
-        Value::String(s) => {
-            if s == "1" || s.eq_ignore_ascii_case("true") {
-                1
-            } else {
-                0
-            }
-        }
-        Value::Bool(b) => {
-            if *b {
-                1
-            } else {
-                0
-            }
-        }
-        _ => 0,
-    }
 }
 
 async fn nickname_submit_block_message(pool: &MySqlPool, ciyuanxi_id: &str) -> Option<&'static str> {
@@ -1216,38 +1138,6 @@ pub async fn get_listen_stats_summary(body: &str, ctx: ReqCtx, pool: &MySqlPool)
         return ctx.err(400, "弦予号不能为空");
     }
     read_listen_stats_snapshot(&ciyuanxi_id, ctx, pool).await
-}
-
-pub async fn get_listen_stats(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Response {
-    let data = parse_body(body);
-    let ciyuanxi_id = extract_id(&data);
-    if ciyuanxi_id.is_empty() {
-        return ctx.err(400, "弦予号不能为空");
-    }
-
-    // INT UNSIGNED 列：CAST AS SIGNED 后 i64 解码才成立（同 listen_snapshot_value）
-    let row = sqlx::query(
-        "SELECT CAST(listen_duration AS SIGNED) AS listen_duration, \
-         CAST(unique_songs_count AS SIGNED) AS unique_songs_count \
-         FROM app_users WHERE ciyuanxi_id = ?",
-    )
-    .bind(&ciyuanxi_id)
-    .fetch_optional(pool)
-    .await;
-
-    match row {
-        Ok(Some(r)) => {
-            use sqlx::Row;
-            let duration: i64 = r.try_get("listen_duration").unwrap_or(0);
-            let songs: i64 = r.try_get("unique_songs_count").unwrap_or(0);
-            ctx.ok(
-                "ok",
-                Some(json!({ "total_duration": duration.max(0), "unique_songs_count": songs.max(0) })),
-            )
-        }
-        Ok(None) => ctx.err(404, "用户不存在"),
-        Err(e) => { tracing::error!("服务器错误: {e}"); ctx.err(500, "服务器错误") },
-    }
 }
 
 pub async fn deduct_master_quota(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Response {

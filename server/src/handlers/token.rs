@@ -39,7 +39,6 @@ const USER_BOUND_ACTIONS: &[&str] = &[
     // settings
     "get_user_info",
     "get_user_settings",
-    "update_user_settings",
     "update_profile",
     "change_password",
     "update_ciyuanxi_id",
@@ -48,7 +47,6 @@ const USER_BOUND_ACTIONS: &[&str] = &[
     "get_nickname_status",
     "report_listen_stats",
     "report_listen_events",
-    "get_listen_stats",
     "get_listen_stats_summary",
     "deduct_master_quota",
     "get_master_quota_usage",
@@ -72,17 +70,12 @@ const USER_BOUND_ACTIONS: &[&str] = &[
     // theme（主题中心）
     "my_themes",
     "upload_theme",
-    // playlist
-    "delete_playlist",
     // file / settings / favorites / plugin sync
     "file_sync_upload_start",
     "file_sync_upload_chunk",
     "file_sync_upload_finish",
     "file_sync_download",
     "file_sync_delete_playlist",
-    "file_sync_v2_upload_start",
-    "file_sync_v2_upload_chunk",
-    "file_sync_v2_upload_finish",
     "file_sync_v2_download_ops",
     "plugin_sync_upload_one",
     "plugin_sync_upload_batch",

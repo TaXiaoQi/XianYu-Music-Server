@@ -300,20 +300,9 @@ pub async fn file_sync_upload_finish(body: &str, ctx: ReqCtx, pool: &MySqlPool) 
 }
 
 // ===== v2 协议 =====
-// 上传三步与 v1 请求/响应完全一致（合并逻辑共用 sync_merge），仅 action 名不同，
-// 用于客户端按版本灰度切换；下载改为服务端 diff（file_sync_v2_download_ops）。
-
-pub async fn file_sync_v2_upload_start(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Response {
-    file_sync_upload_start(body, ctx, pool).await
-}
-
-pub async fn file_sync_v2_upload_chunk(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Response {
-    file_sync_upload_chunk(body, ctx, pool).await
-}
-
-pub async fn file_sync_v2_upload_finish(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Response {
-    file_sync_upload_finish(body, ctx, pool).await
-}
+// 上传与 v1 请求/响应完全一致（合并逻辑共用 sync_merge）；v2 专用上传三步
+// file_sync_v2_upload_* 为全端零调用的死 action，已删除；v1 上行路径保留。
+// 下载为服务端 diff（file_sync_v2_download_ops）。
 
 /// v2 下载：客户端上报本地歌单概要（local_playlists），服务端对云端快照
 /// 计算最小 ops（create_playlist / add_songs / remove_songs / update_playlist_meta）。
