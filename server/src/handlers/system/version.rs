@@ -79,13 +79,7 @@ pub async fn get_version_status(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Re
     }
 }
 
-fn default_system(platform: &str) -> &'static str {
-    match platform {
-        "mobile" => "android",
-        "watch" => "wearos",
-        _ => "windows",
-    }
-}
+use crate::platform_catalog::{default_system, system_label};
 
 fn arch_tier(item: &serde_json::Value, arch: &str) -> u8 {
     let raw = item.get("arch").and_then(|v| v.as_str()).unwrap_or("").trim();
@@ -108,20 +102,6 @@ fn item_system<'a>(item: &'a serde_json::Value, platform: &str) -> &'a str {
         default_system(platform)
     } else {
         raw
-    }
-}
-
-fn system_label(platform: &str, system: &str) -> &'static str {
-    match (platform, system) {
-        ("mobile", "harmonyos") => "鸿蒙 HarmonyOS",
-        ("mobile", "ios") => "iOS",
-        ("mobile", _) => "Android",
-        ("watch", "wearos") => "WearOS",
-        ("watch", "ohos") => "鸿蒙 HarmonyOS",
-        ("watch", "watchos") => "watchOS",
-        (_, "linux") => "Linux",
-        (_, "macos") => "macOS",
-        _ => "Windows",
     }
 }
 
@@ -425,14 +405,11 @@ pub async fn share_download(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Respon
         _ => "弦予音乐桌面端",
     };
 
-    let system_keys: Vec<&str> = match platform.as_str() {
-        "mobile" => vec!["android", "harmonyos", "ios"],
-        "watch" => vec!["wearos", "ohos", "watchos"],
-        _ => vec!["windows", "linux", "macos"],
-    };
+    // 平台合法系统枚举（platform_catalog 单点，与 admin 侧白名单共享）
+    let system_keys: &[&str] = crate::platform_catalog::allowed_systems(&platform);
     let mut systems: Vec<serde_json::Value> = Vec::new();
     let mut first: Option<serde_json::Value> = None;
-    for sys_key in &system_keys {
+    for sys_key in system_keys {
         if let Some(item) = latest_enabled_platform_version(pool, &platform, "stable", sys_key, &arch).await {
             let sys = if sys_key.is_empty() {
                 app_name.to_string()
