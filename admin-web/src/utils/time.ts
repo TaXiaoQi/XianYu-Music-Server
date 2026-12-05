@@ -31,10 +31,3 @@ export function fmtDateTime(v: any): string {
   const sec = String(dt.getUTCSeconds()).padStart(2, '0')
   return `${y}-${mo}-${d} ${h}:${mi}:${sec}`
 }
-
-export function fmtDate(v: any): string {
-  const ms = parseUtcMs(v)
-  if (ms === null) return v ? String(v) : ''
-  const dt = new Date(ms + 8 * 3600 * 1000)
-  return `${dt.getUTCFullYear()}年${dt.getUTCMonth() + 1}月${dt.getUTCDate()}日`
-}

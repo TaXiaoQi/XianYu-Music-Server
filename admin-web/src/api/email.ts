@@ -35,16 +35,6 @@ export function clearEmailToken(): void {
   localStorage.removeItem('email_user')
 }
 
-export function getEmailUser(): EmailUser | null {
-  const raw = localStorage.getItem('email_user')
-  if (!raw) return null
-  try {
-    return JSON.parse(raw)
-  } catch {
-    return null
-  }
-}
-
 export function setEmailUser(user: EmailUser): void {
   localStorage.setItem('email_user', JSON.stringify(user))
 }
@@ -75,10 +65,6 @@ export interface CaptchaConfig {
 
 export async function getCaptchaConfig(): Promise<EmailApiResponse<CaptchaConfig>> {
   return emailApi('email_get_captcha_config', {})
-}
-
-export async function getTurnstileConfig(): Promise<EmailApiResponse<CaptchaConfig>> {
-  return getCaptchaConfig()
 }
 
 export async function emailRegister(email: string, code: string, password: string, password2: string, nickname: string): Promise<EmailApiResponse> {
