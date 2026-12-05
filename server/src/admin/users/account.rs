@@ -104,29 +104,6 @@ pub async fn toggle_user_status(body: &str, ctx: &AdminCtx, pool: &MySqlPool) ->
     ok("操作成功", Value::Null)
 }
 
-pub async fn batch_toggle_user_status(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Response {
-    let data = parse_body(body);
-    let status = int_of(&data, "status");
-    let reason = str_of(&data, "reason").trim().to_string();
-    if status == 0 && reason.is_empty() {
-        return err(400, "封禁原因不能为空");
-    }
-    let ban_reason = if status == 0 { reason.as_str() } else { "" };
-    let r = sqlx::query("UPDATE app_users SET status = ?, ban_reason = ?")
-        .bind(status)
-        .bind(ban_reason)
-        .execute(pool)
-        .await;
-    match r {
-        Ok(res) => {
-            let count = res.rows_affected();
-            log_operation(pool, ctx, "批量更新用户状态", "全部用户", &format!("状态改为:{} 原因:{} 影响:{}人", if status != 0 { "正常" } else { "禁用" }, ban_reason, count)).await;
-            ok(&format!("成功更新{}个用户状态", count), Value::Null)
-        }
-        Err(e) => { tracing::error!("操作失败: {e}"); err(500, "操作失败") },
-    }
-}
-
 pub async fn delete_user(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Response {
     let data = parse_body(body);
     let id = int_of(&data, "id");
@@ -331,46 +308,6 @@ pub async fn set_user_password(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> 
     crate::handlers::token::revoke_user(pool, &ciyuanxi_id).await;
     log_operation(pool, ctx, "重置用户密码", &format!("昵称:{}", nickname), &format!("弦予号:{}", ciyuanxi_id)).await;
     ok("密码已重置", json!({ "ciyuanxi_id": ciyuanxi_id }))
-}
-
-pub async fn set_user_master_quota(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Response {
-    let data = parse_body(body);
-    let id = int_of(&data, "id");
-    let quota = int_of(&data, "quota");
-    if id <= 0 {
-        return err(400, "参数错误");
-    }
-    if quota < 0 {
-        return err(400, "额度不能为负数");
-    }
-    let user = sqlx::query("SELECT nickname, ciyuanxi_id FROM app_users WHERE id = ?")
-        .bind(id)
-        .fetch_optional(pool)
-        .await
-        .ok()
-        .flatten();
-    let Some(user) = user else {
-        return err(404, "用户不存在");
-    };
-    let nickname: String = user.get("nickname");
-    let _ = sqlx::query("UPDATE app_users SET master_quota = ? WHERE id = ?")
-        .bind(quota)
-        .bind(id)
-        .execute(pool)
-        .await;
-    log_operation(pool, ctx, "设置母带额度", &format!("用户ID:{} 昵称:{}", id, nickname), &format!("额度设为:{}", quota)).await;
-    ok("设置成功", Value::Null)
-}
-
-pub async fn batch_set_master_quota(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Response {
-    let data = parse_body(body);
-    let quota = int_of(&data, "quota");
-    if quota < 0 {
-        return err(400, "请输入有效的额度值");
-    }
-    let _ = sqlx::query("UPDATE app_users SET master_quota = ?").bind(quota).execute(pool).await;
-    log_operation(pool, ctx, "批量设置母带额度", "全部用户", &format!("额度设为:{}", quota)).await;
-    ok("已设置", Value::Null)
 }
 
 pub async fn get_user_plugins(body: &str, _ctx: &AdminCtx, pool: &MySqlPool) -> Response {

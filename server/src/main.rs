@@ -511,7 +511,6 @@ async fn handle_admin_api(
             return match action.as_str() {
                 "get_server_config_file" => admin::config_file::get_no_db(&raw_body, &config_ctx).await,
                 "save_server_config_file" => admin::config_file::save_no_db(&raw_body, &config_ctx).await,
-                "migrate_local_cache_to_database" => admin::config_file::migrate_local_cache_to_database(&raw_body, &config_ctx).await,
                 _ => debug::handle_admin_api(&action),
             };
         }
