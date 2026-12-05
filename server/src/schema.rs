@@ -1124,21 +1124,6 @@ static TABLE_STATEMENTS: &[&str] = &[
             KEY `idx_read_at` (`read_at`),
             KEY `idx_created_at` (`created_at`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
-        "CREATE TABLE IF NOT EXISTS `watch_commands` (
-            `id` bigint(20) NOT NULL AUTO_INCREMENT,
-            `request_id` varchar(64) NOT NULL DEFAULT '',
-            `ciyuanxi_id` varchar(32) NOT NULL DEFAULT '',
-            `from_device_id` varchar(128) NOT NULL DEFAULT '',
-            `op` varchar(32) NOT NULL DEFAULT '',
-            `payload` text,
-            `status` varchar(16) NOT NULL DEFAULT 'pending',
-            `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            `consumed_at` datetime DEFAULT NULL,
-            PRIMARY KEY (`id`),
-            UNIQUE KEY `uk_request_id` (`request_id`),
-            KEY `idx_ciyuanxi_status` (`ciyuanxi_id`, `status`),
-            KEY `idx_status_created` (`status`, `created_at`)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
         "CREATE TABLE IF NOT EXISTS `device_presence` (
             `id` bigint(20) NOT NULL AUTO_INCREMENT,
             `ciyuanxi_id` varchar(32) NOT NULL DEFAULT '',
