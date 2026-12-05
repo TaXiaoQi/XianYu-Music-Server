@@ -3,7 +3,6 @@ pub mod email_auth;
 pub mod helpers;
 pub mod netdisk;
 pub mod plugin_service;
-pub mod playlist;
 pub mod recommend;
 pub mod reporting;
 pub mod settings;
@@ -87,7 +86,6 @@ pub async fn dispatch(action: &str, body: &str, ctx: ReqCtx, pool: &MySqlPool) -
         // settings
         "get_user_info" => settings::get_user_info(body, ctx, pool).await,
         "get_user_settings" => settings::get_user_settings(body, ctx, pool).await,
-        "update_user_settings" => settings::update_user_settings(body, ctx, pool).await,
         "update_profile" => settings::update_profile(body, ctx, pool).await,
         "check_username" => settings::check_username(body, ctx, pool).await,
         "change_password" => settings::change_password(body, ctx, pool).await,
@@ -97,7 +95,6 @@ pub async fn dispatch(action: &str, body: &str, ctx: ReqCtx, pool: &MySqlPool) -
         "get_nickname_status" => settings::get_nickname_status(body, ctx, pool).await,
         "report_listen_stats" => settings::report_listen_stats(body, ctx, pool).await,
         "report_listen_events" => settings::report_listen_events(body, ctx, pool).await,
-        "get_listen_stats" => settings::get_listen_stats(body, ctx, pool).await,
         "get_listen_stats_summary" => settings::get_listen_stats_summary(body, ctx, pool).await,
         "deduct_master_quota" => settings::deduct_master_quota(body, ctx, pool).await,
         "get_master_quota_usage" => settings::get_master_quota_usage(body, ctx, pool).await,
@@ -109,7 +106,6 @@ pub async fn dispatch(action: &str, body: &str, ctx: ReqCtx, pool: &MySqlPool) -
         // social
         "submit_feedback" => social::submit_feedback(body, ctx, pool).await,
         "submit_appeal" => social::submit_appeal(body, ctx, pool).await,
-        "check_ciyuanxi_id" => social::check_ciyuanxi_id(body, ctx, pool).await,
         "get_my_feedback_notifications" => social::get_my_feedback_notifications(body, ctx, pool).await,
         "confirm_feedback_notification" => social::confirm_feedback_notification(body, ctx, pool).await,
         "get_nickname_change_notices" => social::get_nickname_change_notices(body, ctx, pool).await,
@@ -123,17 +119,12 @@ pub async fn dispatch(action: &str, body: &str, ctx: ReqCtx, pool: &MySqlPool) -
         "list_themes" => theme::list_themes(body, ctx, pool).await,
         "my_themes" => theme::my_themes(body, ctx, pool).await,
         "upload_theme" => theme::upload_theme(body, ctx, pool).await,
-        // playlist
-        "delete_playlist" => playlist::delete_playlist(body, ctx, pool).await,
         // file sync
         "file_sync_upload_start" => sync::file_sync_upload_start(body, ctx, pool).await,
         "file_sync_upload_chunk" => sync::file_sync_upload_chunk(body, ctx, pool).await,
         "file_sync_upload_finish" => sync::file_sync_upload_finish(body, ctx, pool).await,
         "file_sync_download" => sync::file_sync_download(body, ctx, pool).await,
         "file_sync_delete_playlist" => sync::file_sync_delete_playlist(body, ctx, pool).await,
-        "file_sync_v2_upload_start" => sync::file_sync_v2_upload_start(body, ctx, pool).await,
-        "file_sync_v2_upload_chunk" => sync::file_sync_v2_upload_chunk(body, ctx, pool).await,
-        "file_sync_v2_upload_finish" => sync::file_sync_v2_upload_finish(body, ctx, pool).await,
         "file_sync_v2_download_ops" => sync::file_sync_v2_download_ops(body, ctx, pool).await,
         "plugin_sync_upload_one" => sync::plugin_sync_upload_one(body, ctx, pool).await,
         "plugin_sync_upload_batch" => sync::plugin_sync_upload_batch(body, ctx, pool).await,

@@ -597,24 +597,6 @@ pub fn handle_api(action: &str, body: &str, ctx: ReqCtx) -> Response {
             let settings = get_map_value(&state, "settings", &ciyuanxi_id).unwrap_or_else(default_settings);
             ctx.ok("ok", settings)
         }
-        "update_user_settings" => {
-            let mut state = load_state();
-            let ciyuanxi_id = extract_id(&data);
-            if ciyuanxi_id.is_empty() {
-                return ctx.err(400, "弦予号不能为空");
-            }
-            let mut settings = get_map_value(&state, "settings", &ciyuanxi_id).unwrap_or_else(default_settings);
-            if let Some(obj) = data.as_object() {
-                for (k, v) in obj {
-                    if k != "ciyuanxi_id" && k != "user_id" && k != "id" {
-                        settings[k] = v.clone();
-                    }
-                }
-            }
-            put_map_value(&mut state, "settings", &ciyuanxi_id, settings.clone());
-            let _ = save_state(&state);
-            ctx.ok("设置已保存", settings)
-        }
         "get_avatar_status" | "get_nickname_status" => ctx.ok("ok", json!({ "status": "approved", "debug": true })),
         "error" | "report_user_behavior" | "open" | "search" | "input_stats" | "report_listen_stats" => {
             let mut state = load_state();
@@ -624,7 +606,6 @@ pub fn handle_api(action: &str, body: &str, ctx: ReqCtx) -> Response {
             let _ = save_state(&state);
             ctx.json(200, "本地调试模式：上报已保存到临时存储", Some(json!({ "id": now_ts(), "debug": true, "server_total_duration": 0 })))
         }
-        "get_listen_stats" => ctx.ok("ok", json!({ "total_duration": 0, "unique_songs_count": 0, "debug": true })),
         "deduct_master_quota" => ctx.ok("扣减成功", json!({ "remaining": 999, "debug": true })),
         "get_master_quota_usage" => ctx.ok("ok", json!({ "used": 0, "limit": 999, "remaining": 999, "debug": true })),
         "submit_feedback" => {
@@ -634,12 +615,6 @@ pub fn handle_api(action: &str, body: &str, ctx: ReqCtx) -> Response {
             set_array(&mut state, "feedback", rows);
             let _ = save_state(&state);
             ctx.ok("反馈已提交", json!({ "debug": true }))
-        }
-        "check_ciyuanxi_id" => {
-            let state = load_state();
-            let id = extract_id(&data);
-            let exists = get_array(&state, "users").iter().any(|u| user_matches(u, &id));
-            ctx.ok("ok", json!({ "exists": exists, "available": !exists, "debug": true }))
         }
         // 下列 list / my_* 桩必须返回**数组**（真实接口即数组，客户端走
         // requestActionList，形状不符会导致列表恒为空），字段名对齐
@@ -689,7 +664,6 @@ pub fn handle_api(action: &str, body: &str, ctx: ReqCtx) -> Response {
         ])),
         "my_themes" => ctx.ok("ok", json!([])),
         "upload_theme" => ctx.ok("上传成功", json!({ "id": now_ts(), "status": "pending", "debug": true })),
-        "delete_playlist" => ctx.ok("删除成功", json!({ "debug": true })),
         "file_sync_upload_start" => ctx.ok("ok", json!({ "chunk_dir_ready": true, "debug": true })),
         "file_sync_upload_chunk" => ctx.ok("ok", json!({
             "chunk_index": data.get("chunk_index").cloned().unwrap_or(json!(0)),
@@ -717,28 +691,6 @@ pub fn handle_api(action: &str, body: &str, ctx: ReqCtx) -> Response {
             let ciyuanxi_id = str_of(&data, "user_id");
             let v = get_map_value(&state, "file_sync", &ciyuanxi_id).unwrap_or_else(|| json!({ "playlists": [] }));
             ctx.ok("获取成功", v)
-        }
-        "file_sync_v2_upload_start" => ctx.ok("ok", json!({ "chunk_dir_ready": true, "debug": true })),
-        "file_sync_v2_upload_chunk" => ctx.ok("ok", json!({
-            "chunk_index": data.get("chunk_index").cloned().unwrap_or(json!(0)),
-            "total_chunks": data.get("total_chunks").cloned().unwrap_or(json!(1)),
-            "debug": true
-        })),
-        "file_sync_v2_upload_finish" => {
-            let mut state = load_state();
-            let ciyuanxi_id = str_of(&data, "user_id");
-            let playlists = data.get("playlists").cloned().unwrap_or_else(|| json!([]));
-            let song_total = playlists.as_array().map(|arr| arr.iter().map(|pl| pl.get("songs").and_then(|s| s.as_array()).map(|s| s.len()).unwrap_or(0)).sum::<usize>()).unwrap_or(0);
-            let save = json!({
-                "version": 4,
-                "uploaded_at": now_string(),
-                "timestamp": now_ts(),
-                "stats": { "playlist_count": playlists.as_array().map(|a| a.len()).unwrap_or(0), "song_total": song_total },
-                "playlists": playlists
-            });
-            put_map_value(&mut state, "file_sync", &ciyuanxi_id, save);
-            let _ = save_state(&state);
-            ctx.ok("同步成功", json!({ "playlist_count": playlists.as_array().map(|a| a.len()).unwrap_or(0), "song_total": song_total, "debug": true }))
         }
         "file_sync_v2_download_ops" => {
             let state = load_state();
