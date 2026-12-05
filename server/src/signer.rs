@@ -96,12 +96,6 @@ pub fn keys_dir() -> PathBuf {
 // Unix 下写入后收紧为 0600；Windows 建议部署在受 ACL 保护的账户目录。
 // <dir>/state.json：{ "active": "<keyId>", "previous": "<keyId>" | null }
 
-#[derive(Clone)]
-struct KeySlot {
-    key_id: String,
-    signing: SigningKey,
-}
-
 #[derive(Clone, serde::Serialize)]
 struct KeysSummary {
     active: String,

@@ -258,20 +258,6 @@ pub(crate) fn song_diff_key(song: &Value) -> String {
     })
 }
 
-/// song_hash 合法形态：32 位小写 hex（md5 输出）。单点实现见 Core。
-pub(crate) fn is_valid_song_hash_format(h: &str) -> bool {
-    core::is_valid_song_hash_format(h)
-}
-
-/// song_hash 校验统计（测试 / 运维观察用）。
-pub(crate) fn song_hash_sanitize_stats() -> (u64, u64, u64) {
-    (
-        SONG_HASH_MISMATCH.load(Ordering::Relaxed),
-        SONG_HASH_INVALID.load(Ordering::Relaxed),
-        SONG_HASH_UNVERIFIABLE.load(Ordering::Relaxed),
-    )
-}
-
 static SONG_HASH_MISMATCH: AtomicU64 = AtomicU64::new(0);
 static SONG_HASH_INVALID: AtomicU64 = AtomicU64::new(0);
 static SONG_HASH_UNVERIFIABLE: AtomicU64 = AtomicU64::new(0);
@@ -302,7 +288,7 @@ mod tests {
 
         let song2 = json!({"title": "Song", "artist": "A", "song_hash": bogus});
         assert_eq!(song_diff_key(&song2), md5_hex("Song|A|local"));
-        let (mismatch, _, _) = song_hash_sanitize_stats();
+        let mismatch = SONG_HASH_MISMATCH.load(Ordering::Relaxed);
         assert!(mismatch >= 2);
     }
 
@@ -313,7 +299,7 @@ mod tests {
             let song = json!({"path": "lx://wy/1", "song_hash": bad});
             assert_eq!(song_diff_key(&song), md5_hex("lx://wy/1"), "bad={}", bad);
         }
-        let (_, invalid, _) = song_hash_sanitize_stats();
+        let invalid = SONG_HASH_INVALID.load(Ordering::Relaxed);
         assert!(invalid >= 4);
     }
 
@@ -323,18 +309,18 @@ mod tests {
         let h = "0123456789abcdef0123456789abcdef";
         let song = json!({"artist": "A", "song_hash": h});
         assert_eq!(song_diff_key(&song), h);
-        let (_, _, unverifiable) = song_hash_sanitize_stats();
+        let unverifiable = SONG_HASH_UNVERIFIABLE.load(Ordering::Relaxed);
         assert!(unverifiable >= 1);
     }
 
     #[test]
     fn is_valid_song_hash_format_cases() {
-        assert!(is_valid_song_hash_format("0123456789abcdef0123456789abcdef"));
-        assert!(!is_valid_song_hash_format("0123456789ABCDEF0123456789ABCDEF"));
-        assert!(!is_valid_song_hash_format("0123456789abcdef0123456789abcde"));
-        assert!(!is_valid_song_hash_format("0123456789abcdef0123456789abcdef0"));
-        assert!(!is_valid_song_hash_format("0123456789abcdef0123456789abcdeg"));
-        assert!(!is_valid_song_hash_format(""));
+        assert!(core::is_valid_song_hash_format("0123456789abcdef0123456789abcdef"));
+        assert!(!core::is_valid_song_hash_format("0123456789ABCDEF0123456789ABCDEF"));
+        assert!(!core::is_valid_song_hash_format("0123456789abcdef0123456789abcde"));
+        assert!(!core::is_valid_song_hash_format("0123456789abcdef0123456789abcdef0"));
+        assert!(!core::is_valid_song_hash_format("0123456789abcdef0123456789abcdeg"));
+        assert!(!core::is_valid_song_hash_format(""));
     }
 
     #[test]
