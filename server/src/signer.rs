@@ -27,26 +27,25 @@ use axum::Router;
 use ed25519_dalek::{Signer, SigningKey, Verifier, VerifyingKey};
 use serde_json::{json, Value};
 
-/// 配置签名消息前缀（必须与客户端 fallback_verify 逐字一致）：
-/// 对配置 JSON 原始字符串（未解析、未重排序）直接签名，前缀防止签名在
-/// 其他消息类型间复用。
-pub const FALLBACK_CONFIG_SIGN_PREFIX: &str = "xianyu-fallback-config-v1";
-
-/// 配置签名消息：`xianyu-fallback-config-v1\x00{config_json}`（服务端/客户端逐字一致）。
-pub fn config_signing_message(config_json: &str) -> Vec<u8> {
-    format!("{FALLBACK_CONFIG_SIGN_PREFIX}\x00{config_json}").into_bytes()
-}
-
 /// 内测资格签名消息前缀（与 version.rs / 客户端 fallback_verify 逐字一致）。
 pub const BETA_ACCESS_SIGN_PREFIX: &str = "xianyu-beta-access-v1";
+
+/// 配置签名前缀字节（单点取自 Core `fallback_config_message` 空载荷构造，
+/// 剥去尾部 NUL 分隔符），本地不再持有重复字符串常量，避免与 Core 逐字漂移。
+fn fallback_config_prefix_bytes() -> Vec<u8> {
+    use xianyu_core::fallback_verify::fallback_config_message;
+    let mut prefix = fallback_config_message("");
+    prefix.pop();
+    prefix
+}
 
 /// 签发消息分类校验：签发服务只签两类已知格式，防止沦为任意内容签名机。
 /// - 兜底配置：`xianyu-fallback-config-v1\x00{config_json}`（schema 校验）
 /// - 内测资格：`xianyu-beta-access-v1\x00{device_id}\x00{0|1}\x00{0|1}\x00{exp}`
 /// 返回 Ok(类别) 表示接受；Err(原因) 表示拒绝。
 fn validate_signing_message(message: &[u8]) -> Result<&'static str, String> {
-    let config_prefix = FALLBACK_CONFIG_SIGN_PREFIX.as_bytes();
-    if message.starts_with(config_prefix) && message.get(config_prefix.len()) == Some(&0) {
+    let config_prefix = fallback_config_prefix_bytes();
+    if message.starts_with(&config_prefix) && message.get(config_prefix.len()) == Some(&0) {
         let config_part = std::str::from_utf8(&message[config_prefix.len() + 1..])
             .map_err(|_| "配置不是合法 UTF-8".to_string())?;
         validate_config_schema(config_part)?;
@@ -60,7 +59,8 @@ fn validate_signing_message(message: &[u8]) -> Result<&'static str, String> {
         return Ok("beta");
     }
     Err(format!(
-        "消息前缀必须是 {FALLBACK_CONFIG_SIGN_PREFIX} 或 {BETA_ACCESS_SIGN_PREFIX}"
+        "消息前缀必须是 {} 或 {BETA_ACCESS_SIGN_PREFIX}",
+        String::from_utf8_lossy(&fallback_config_prefix_bytes())
     ))
 }
 
@@ -565,7 +565,7 @@ async fn handle_sign(
     };
     let mut audit_extra = json!({ "kind": kind, "keyId": key_id, "len": message.len() });
     if kind == "config" {
-        let config_prefix_len = FALLBACK_CONFIG_SIGN_PREFIX.as_bytes().len();
+        let config_prefix_len = fallback_config_prefix_bytes().len();
         let config_version = serde_json::from_str::<Value>(
             std::str::from_utf8(&message[config_prefix_len + 1..]).unwrap_or(""),
         )
@@ -843,6 +843,7 @@ pub(crate) async fn client_switch(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use xianyu_core::fallback_verify::fallback_config_message;
 
     #[test]
     fn config_schema_accepts_canonical_shape() {
@@ -890,9 +891,27 @@ mod tests {
 
     #[test]
     fn signing_message_round_trip() {
-        let msg = config_signing_message(r#"{"version":1}"#);
+        let msg = xianyu_core::fallback_verify::fallback_config_message(r#"{"version":1}"#);
         assert_eq!(msg, b"xianyu-fallback-config-v1\x00{\"version\":1}");
-        assert!(msg.starts_with(FALLBACK_CONFIG_SIGN_PREFIX.as_bytes()));
+        assert!(msg.starts_with(fallback_config_prefix_bytes().as_slice()));
+    }
+
+    /// Server 产物 == Core 产物对照（跨仓契约锚定）：签名消息构造已切
+    /// xianyu_core::fallback_verify 单点，此处用三端逐字一致的期望字面量
+    /// 钉死 Core 输出，Core 漂移即在 Server CI 报警。
+    #[test]
+    fn server_message_matches_core_single_point() {
+        use xianyu_core::fallback_verify::{beta_access_message, fallback_config_message};
+        // 配置消息：前缀 + NUL + 原始 JSON 字符串
+        let cfg = r#"{"version":1,"modules":{"lx_lyric":{"version":1}}}"#;
+        let expected = format!("xianyu-fallback-config-v1\x00{cfg}").into_bytes();
+        assert_eq!(fallback_config_message(cfg), expected);
+        assert_eq!(fallback_config_prefix_bytes(), b"xianyu-fallback-config-v1");
+        // 内测消息：device_id/allowed/pending/exp 四段 NUL 分隔
+        assert_eq!(
+            beta_access_message("dev-abc", true, false, 1799999999),
+            b"xianyu-beta-access-v1\x00dev-abc\x001\x000\x001799999999".to_vec()
+        );
     }
 
     #[test]
@@ -901,7 +920,7 @@ mod tests {
         let beta = b"xianyu-beta-access-v1\x00dev-abc\x001\x000\x001799999999".to_vec();
         assert_eq!(validate_signing_message(&beta), Ok("beta"));
         // 配置消息
-        let config = config_signing_message(r#"{"version":1,"modules":{}}"#);
+        let config = fallback_config_message(r#"{"version":1,"modules":{}}"#);
         assert_eq!(validate_signing_message(&config), Ok("config"));
         // 未知前缀 / 缺分隔符 / 混用前缀
         assert!(validate_signing_message(b"random-bytes").is_err());

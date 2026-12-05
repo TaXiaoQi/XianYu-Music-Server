@@ -201,16 +201,6 @@ async fn beta_device_allowed(pool: &MySqlPool, device_id: &str) -> bool {
 /// 同时决定移出名单的最迟生效时间（离线设备最多延迟一个 TTL 被锁）。
 const BETA_ACCESS_TTL_SECS: i64 = 24 * 3600;
 
-/// 与客户端 fallback_verify.rs::beta_access_message 逐字一致。
-fn beta_access_message(device_id: &str, allowed: bool, pending: bool, exp: i64) -> Vec<u8> {
-    format!(
-        "xianyu-beta-access-v1\x00{device_id}\x00{}\x00{}\x00{exp}",
-        allowed as u8,
-        pending as u8
-    )
-    .into_bytes()
-}
-
 /// 内测锁配置（site_configs `beta_lock`，legacy 文件 api/beta_lock.json，默认开启）。
 /// 关闭后所有 beta 客户端启动时不再校验名单资格（直接签发 allowed=true）。
 /// max_devices：单账号可同时活跃的设备数上限（默认 1，范围 1-10）。
@@ -313,7 +303,7 @@ pub async fn check_beta_access(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Res
     // 响应签名：客户端 fail-closed 验签（双公钥槽位遍历），无签名将被视为不可信而拒绝放行。
     // B 档托管模式下主服务不持有私钥，签发经回环签发服务完成（fail closed）。
     let exp = chrono::Utc::now().timestamp() + BETA_ACCESS_TTL_SECS;
-    let signature = match crate::admin::fallback::sign_message(&ctx.config, &beta_access_message(&device_id, allowed, pending, exp)).await {
+    let signature = match crate::admin::fallback::sign_message(&ctx.config, &xianyu_core::fallback_verify::beta_access_message(&device_id, allowed, pending, exp)).await {
         Some((sig, _)) => sig,
         None => {
             tracing::warn!("未配置签名能力（A 档本机密钥或 B 档签发服务），check_beta_access 响应未签名");

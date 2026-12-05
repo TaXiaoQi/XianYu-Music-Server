@@ -358,7 +358,7 @@ pub async fn save(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Response {
     let next_config_version = cfg.config_version + 1;
     let expires_at = chrono::Utc::now().timestamp() + CONFIG_EXPIRES_TTL_SECS;
     let config_json = build_config_json(next_config_version, &entries, Some(expires_at));
-    let Some((signature, key_id)) = sign_message(&ctx.config, &signer::config_signing_message(&config_json)).await
+    let Some((signature, key_id)) = sign_message(&ctx.config, &xianyu_core::fallback_verify::fallback_config_message(&config_json)).await
     else {
         return err(500, sign_unavailable_reason(&ctx.config));
     };
@@ -423,7 +423,7 @@ pub async fn delete(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Response {
     let next_config_version = cfg.config_version + 1;
     let expires_at = chrono::Utc::now().timestamp() + CONFIG_EXPIRES_TTL_SECS;
     let config_json = build_config_json(next_config_version, &entries, Some(expires_at));
-    let Some((signature, key_id)) = sign_message(&ctx.config, &signer::config_signing_message(&config_json)).await
+    let Some((signature, key_id)) = sign_message(&ctx.config, &xianyu_core::fallback_verify::fallback_config_message(&config_json)).await
     else {
         return err(500, sign_unavailable_reason(&ctx.config));
     };
@@ -577,7 +577,7 @@ mod sign_tests {
     fn server_signature_verifies_with_client_public_key() {
         let key = load_key();
         let config_json = r#"{"version":1,"modules":{"lx_lyric":{"version":1,"disabledMethods":["fetchLyric"]}}}"#;
-        let msg = signer::config_signing_message(config_json);
+        let msg = xianyu_core::fallback_verify::fallback_config_message(config_json);
         let sig_str = local_sign(&msg).expect("签名");
         let sig_bytes = hex::decode(&sig_str).unwrap();
         let sig: ed25519_dalek::Signature =
