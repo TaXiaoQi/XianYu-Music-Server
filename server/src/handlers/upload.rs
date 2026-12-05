@@ -13,26 +13,11 @@ fn data_url_to_bytes(data_url: &str) -> Option<Vec<u8>> {
 }
 
 fn compress_and_save_image(bytes: &[u8], target: &std::path::Path, max_w: u32, quality: u32) -> bool {
-    use image::GenericImageView;
-    let img = match image::load_from_memory(bytes) {
-        Ok(i) => i,
-        Err(_) => return false,
+    let encoded = match crate::image_compress::compress_jpeg(bytes, max_w, quality) {
+        Some(e) => e,
+        None => return false,
     };
-    let (w, h) = img.dimensions();
-    let (nw, nh) = if w > max_w {
-        (max_w, (h * max_w / w).max(1))
-    } else {
-        (w, h)
-    };
-    let resized = img.resize_exact(nw, nh, image::imageops::FilterType::Lanczos3);
-    let rgb = resized.to_rgb8();
-    let file = match std::fs::File::create(target) {
-        Ok(f) => f,
-        Err(_) => return false,
-    };
-    image::codecs::jpeg::JpegEncoder::new_with_quality(std::io::BufWriter::new(file), quality as u8)
-        .encode(&rgb, nw, nh, image::ExtendedColorType::Rgb8)
-        .is_ok()
+    crate::image_compress::write_jpeg_file(&encoded, target)
 }
 
 /// /uploads/ 相对路径按请求来源补全为绝对 URL；data: 与 http(s): 原样透传
