@@ -362,8 +362,11 @@ import { computed, onMounted, ref } from 'vue'
 import { adminApi, showToast } from '@/api/client'
 import { mobileConfirm, mobilePrompt, mobileActionMenu, mobileInfo, removeBackdropBlur } from '@/utils/mobileDialog'
 import { fmtDateTime } from '@/utils/time'
-import { formatOsVersion } from '@/utils/osVersion'
 import { useAuthStore } from '@/stores/auth'
+import { formatDuration } from '@/composables/users/useUserList'
+import { formatPlaylistType } from '@/composables/users/usePlaylistsModal'
+import { formatFavTime } from '@/composables/users/useFavoritesModal'
+import { userDeviceIcon, userDevicePlatformLabel, userDeviceMeta } from '@/composables/users/useUserDevices'
 import './MobilePage.css'
 const keyword = ref('')
 const loading = ref(false)
@@ -389,13 +392,6 @@ const deviceData = ref<any>({})
 const userDevices = ref<any[]>([])
 const avatarPreview = ref('')
 
-function formatDuration(seconds: number | undefined): string {
-  const dur = Number(seconds) || 0
-  const h = Math.floor(dur / 3600)
-  const m = Math.floor((dur % 3600) / 60)
-  const s = dur % 60
-  return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
-}
 function openAvatarPreview(url: string) {
   avatarPreview.value = url
 }
@@ -669,6 +665,7 @@ async function loadPlugins(u: any) {
 function closePlugins() {
   if (!pluginsLoading.value) showPluginsModal.value = false
 }
+// 插件脚本大小格式化：移动端与桌面端（usePluginsModal.formatScriptSize）展示规则不同，保留各自实现
 function formatScriptSize(size: number | string | undefined): string {
   const n = Number(size) || 0
   if (n <= 0) return '-'
@@ -697,14 +694,6 @@ async function loadPlaylists(u: any) {
 function closePlaylists() {
   if (!playlistsLoading.value) showPlaylistsModal.value = false
 }
-function formatPlaylistType(t: string | undefined): string {
-  switch (t) {
-    case 'local': return '本地'
-    case 'online': return '在线'
-    case 'mixed': return '混合'
-    default: return '-'
-  }
-}
 
 // ===== 收藏查看 =====
 const showFavoritesModal = ref(false)
@@ -726,13 +715,6 @@ async function loadFavorites(u: any) {
 function closeFavorites() {
   if (!favoritesLoading.value) showFavoritesModal.value = false
 }
-function formatFavTime(ms: number | undefined): string {
-  const n = Number(ms) || 0
-  if (n <= 0) return '-'
-  const d = new Date(n)
-  const p = (x: number) => String(x).padStart(2, '0')
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
-}
 async function openDeviceInfo(u: any) {
   showDeviceModal.value = true
   await refreshDeviceInfo(u)
@@ -752,22 +734,6 @@ async function refreshDeviceInfo(u: any) {
     showToast(res.msg || '加载设备信息失败')
   }
   deviceLoading.value = false
-}
-
-function userDeviceIcon(dv: any): 'desktop' | 'mobile' | 'watch' {
-  if (dv.platform === 'mobile' || dv.platform === 'watch' || dv.platform === 'desktop') return dv.platform
-  if (/windows/i.test(dv.os_version || '')) return 'desktop'
-  return 'mobile'
-}
-function userDevicePlatformLabel(dv: any): string {
-  return userDeviceIcon(dv) === 'desktop' ? '桌面端' : userDeviceIcon(dv) === 'watch' ? '腕上端' : '移动端'
-}
-function userDeviceMeta(dv: any): string {
-  const parts: string[] = []
-  if (dv.os_version) parts.push(formatOsVersion(dv.os_version))
-  if (dv.app_version) parts.push(`v${dv.app_version}`)
-  if (dv.last_active) parts.push(`最后活跃 ${fmtDateTime(dv.last_active)}`)
-  return parts.join(' · ') || '暂无活跃记录'
 }
 
 async function banUserDevice(deviceId: string, username: string) {
