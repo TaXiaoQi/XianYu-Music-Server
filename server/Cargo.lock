@@ -2172,6 +2172,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "num_threads"
+version = "0.1.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5c7398b9c8b70908f6371f47ed36737907c87c52af34c268fed0bf0ceb92ead9"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "oboe"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3678,7 +3687,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cdb87b95ec50ddfa440816d227a17b2ccbdda963a316a727fda0fc4334f7d134"
 dependencies = [
  "deranged",
+ "libc",
  "num-conv",
+ "num_threads",
  "powerfmt",
  "serde_core",
  "time-core",
@@ -4613,7 +4624,7 @@ checksum = "1ffae5123b2d3fc086436f8834ae3ab053a283cfac8fe0a0b8eaae044768a4c4"
 [[package]]
 name = "xianyu_core"
 version = "0.1.0"
-source = "git+https://github.com/TaXiaoQi/XianYu-Music-Core.git?rev=ed3a3c7#ed3a3c7a41b566bfd3acfd773caacfd05ec84ce2"
+source = "git+https://github.com/TaXiaoQi/XianYu-Music-Core.git?rev=7202283#7202283b881677e7dfcb2315b8da6747ef7fd344"
 dependencies = [
  "aes",
  "ape-decoder",
@@ -4669,7 +4680,7 @@ dependencies = [
 [[package]]
 name = "xy-plugin-host"
 version = "0.1.0"
-source = "git+https://github.com/TaXiaoQi/XianYu-Music-Core.git?rev=ed3a3c7#ed3a3c7a41b566bfd3acfd773caacfd05ec84ce2"
+source = "git+https://github.com/TaXiaoQi/XianYu-Music-Core.git?rev=7202283#7202283b881677e7dfcb2315b8da6747ef7fd344"
 dependencies = [
  "base64 0.22.1",
  "encoding_rs",
