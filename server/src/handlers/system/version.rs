@@ -210,8 +210,8 @@ pub async fn check_beta_access(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Res
     let device_id = str_of(&raw, "device_id").trim().to_string();
     let token = str_of(&raw, "token").trim().to_string();
     let (lock_on, max_devices) = beta_lock_cfg(pool).await;
-    let mut allowed = false;
     let mut reason = String::new();
+    let allowed;
     if !lock_on {
         allowed = true;
     } else if !token.is_empty() {

@@ -228,31 +228,6 @@ pub fn extract_musicfree_version(script: &str) -> String {
         .unwrap_or_default()
 }
 
-/// MusicFree 插件源地址提取（对齐 plugin_updates.dart:88-99 _extractMusicFreeSrcUrl）
-pub fn extract_musicfree_src_url(script: &str) -> String {
-    static RX_PROP: OnceLock<Regex> = OnceLock::new();
-    static RX_ANY: OnceLock<Regex> = OnceLock::new();
-    let rx_prop = RX_PROP.get_or_init(|| Regex::new(r#"[{,]\s*srcUrl\s*:\s*['"`]([^'"`\n]+)['"`]"#).expect("x"));
-    if let Some(m) = rx_prop.captures_iter(script).last() {
-        return m.get(1).map(|x| x.as_str().trim().to_string()).unwrap_or_default();
-    }
-    let rx_any = RX_ANY.get_or_init(|| Regex::new(r#"\bsrcUrl\s*[=:]\s*['"`]([^'"`\n]+)['"`]"#).expect("x"));
-    rx_any.captures(script)
-        .and_then(|m| m.get(1))
-        .map(|x| x.as_str().trim().to_string())
-        .unwrap_or_default()
-}
-
-/// 判定 + 头部信息一次完成（MF 插件版本在 module.exports 对象属性里时同样能取到）
-pub fn detect_script(script: &str) -> Value {
-    let format = detect_format(script);
-    let (name, mut version, author) = parse_script_header(script);
-    if version.is_empty() && format == "musicfree" {
-        version = extract_musicfree_version(script);
-    }
-    json!({ "format": format, "name": name, "version": version, "author": author })
-}
-
 // ===================== 订阅清单解析缓存（对齐 netdisk.rs 模式） =====================
 
 type SubCacheVal = Result<Vec<Value>, String>;
@@ -956,16 +931,6 @@ mod tests {
         assert!(name.is_empty() && version.is_empty());
     }
 
-    #[test]
-    fn detect_returns_name_version_author() {
-        let s = "/*\n * @name MF\n * @version 0.9.0\n * @author a\n*/\nmodule.exports = {};";
-        let v = detect_script(s);
-        assert_eq!(v["format"], "musicfree");
-        assert_eq!(v["name"], "MF");
-        assert_eq!(v["version"], "0.9.0");
-        assert_eq!(v["author"], "a");
-    }
-
     // ---------- bakav2 拼包 ----------
 
     #[test]
@@ -1094,14 +1059,12 @@ mod tests {
     fn extract_mf_version_from_module_exports() {
         let s = "const config = { platform: 'kw', version: '1.2.3', srcUrl: 'https://a.com/x.js' }; module.exports = config;";
         assert_eq!(extract_musicfree_version(s), "1.2.3");
-        assert_eq!(extract_musicfree_src_url(s), "https://a.com/x.js");
     }
 
     #[test]
     fn extract_mf_version_real_script_shape() {
         let s = "module.exports = {\n  platform: 'netease',\n  version: '0.4.0',\n  author: 'xxx',\n  srcUrl: 'https://cdn.example.com/plugin.js',\n  imports: {...}\n};";
         assert_eq!(extract_musicfree_version(s), "0.4.0");
-        assert_eq!(extract_musicfree_src_url(s), "https://cdn.example.com/plugin.js");
     }
 
     #[test]
@@ -1125,15 +1088,6 @@ mod tests {
     #[test]
     fn extract_mf_version_missing() {
         assert_eq!(extract_musicfree_version("console.log(1)"), "");
-        assert_eq!(extract_musicfree_src_url("module.exports = {}"), "");
-    }
-
-    #[test]
-    fn detect_script_mf_version_from_exports() {
-        let s = "module.exports = { platform: 'kw', version: '1.3.5' };";
-        let v = detect_script(s);
-        assert_eq!(v["format"], "musicfree");
-        assert_eq!(v["version"], "1.3.5");
     }
 
     // ---------- 采样升级与 UTF-8 截断 ----------
