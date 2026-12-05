@@ -6,30 +6,31 @@ import { fmtDateTime } from '@/utils/time'
 import { formatOsVersion } from '@/utils/osVersion'
 import { webConfirm, webPrompt } from '@/utils/webDialog'
 
+// 设备展示辅助（纯函数，桌面/移动双视图共用）
+export function userDeviceIcon(dv: any): 'desktop' | 'mobile' | 'watch' {
+  if (dv.platform === 'mobile' || dv.platform === 'watch' || dv.platform === 'desktop') return dv.platform
+  if (/windows/i.test(dv.os_version || '')) return 'desktop'
+  return 'mobile'
+}
+
+export function userDevicePlatformLabel(dv: any): string {
+  return userDeviceIcon(dv) === 'desktop' ? '桌面端' : userDeviceIcon(dv) === 'watch' ? '腕上端' : '移动端'
+}
+
+export function userDeviceMeta(dv: any): string {
+  const parts: string[] = []
+  if (dv.os_version) parts.push(formatOsVersion(dv.os_version))
+  if (dv.app_version) parts.push(`v${dv.app_version}`)
+  if (dv.last_active) parts.push(`最后活跃 ${fmtDateTime(dv.last_active)}`)
+  return parts.join(' · ') || '暂无活跃记录'
+}
+
 // 用户设备信息弹窗
 export function useUserDevices() {
   const showDeviceModal = ref(false)
   const deviceLoading = ref(false)
   const deviceData = ref<any>({})
   const userDevices = ref<any[]>([])
-
-  function userDeviceIcon(dv: any): 'desktop' | 'mobile' | 'watch' {
-    if (dv.platform === 'mobile' || dv.platform === 'watch' || dv.platform === 'desktop') return dv.platform
-    if (/windows/i.test(dv.os_version || '')) return 'desktop'
-    return 'mobile'
-  }
-
-  function userDevicePlatformLabel(dv: any): string {
-    return userDeviceIcon(dv) === 'desktop' ? '桌面端' : userDeviceIcon(dv) === 'watch' ? '腕上端' : '移动端'
-  }
-
-  function userDeviceMeta(dv: any): string {
-    const parts: string[] = []
-    if (dv.os_version) parts.push(formatOsVersion(dv.os_version))
-    if (dv.app_version) parts.push(`v${dv.app_version}`)
-    if (dv.last_active) parts.push(`最后活跃 ${fmtDateTime(dv.last_active)}`)
-    return parts.join(' · ') || '暂无活跃记录'
-  }
 
   async function openDeviceModal(u: User) {
     showDeviceModal.value = true
