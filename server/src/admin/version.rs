@@ -6,6 +6,7 @@ use sqlx::Row;
 
 use super::{err, log_operation, ok, row_to_value, AdminCtx};
 use crate::handlers::helpers::{compare_version_code, int_of, parse_body, str_of};
+use crate::platform_catalog::{default_system, normalize_pkg, normalize_system, system_label};
 use crate::site_config_store;
 
 pub async fn add_version(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Response {
@@ -279,15 +280,8 @@ fn item_arch(item: &Value, platform: &str) -> String {
 // 安装包格式：取安装包扩展名（如 deb / rpm / appimage），是版本条目的独立身份维度，
 // 让同一系统下的不同格式（如 Linux 的 DEB / RPM / AppImage）各自占据独立槽位。
 // 空值表示「通用」槽位（外链不确定格式或历史数据）。
-fn normalize_pkg(platform: &str, raw: &str) -> String {
-    let allowed: &[&str] = match platform {
-        "mobile" => &["apk", "hap", "app", "ipa", "zip", "7z", "rar"],
-        "watch" => &["apk", "hap", "app", "zip", "7z", "rar"],
-        _ => &["exe", "msi", "deb", "rpm", "appimage", "dmg", "pkg", "zip", "7z", "rar"],
-    };
-    let r = raw.trim().to_lowercase();
-    if allowed.contains(&r.as_str()) { r } else { String::new() }
-}
+// normalize_pkg / default_system / normalize_system / system_label 已收敛至
+// crate::platform_catalog 单点（与 handlers/system/version.rs 共享），此处仅 import 使用。
 
 fn item_pkg(item: &Value) -> String {
     normalize_pkg(&item_platform(item), item.get("pkg").and_then(|v| v.as_str()).unwrap_or("").trim())
@@ -314,49 +308,13 @@ fn normalize_channel(raw: &str) -> String {
     }
 }
 
-fn default_system(platform: &str) -> String {
-    match platform {
-        "mobile" => "android".to_string(),
-        "watch" => "wearos".to_string(),
-        _ => "windows".to_string(),
-    }
-}
-
-fn normalize_system(platform: &str, raw: &str) -> String {
-    let allowed: &[&str] = match platform {
-        "mobile" => &["android", "harmonyos", "ios"],
-        "watch" => &["wearos", "ohos", "watchos"],
-        _ => &["windows", "linux", "macos"],
-    };
-    let r = raw.trim();
-    if allowed.contains(&r) {
-        r.to_string()
-    } else {
-        default_system(platform)
-    }
-}
-
 fn item_system(item: &Value) -> String {
     let raw = item.get("system").and_then(|v| v.as_str()).unwrap_or("").trim();
     let platform = item_platform(item);
     if raw.is_empty() {
-        default_system(&platform)
+        default_system(&platform).to_string()
     } else {
         normalize_system(&platform, raw)
-    }
-}
-
-fn system_label(platform: &str, system: &str) -> &'static str {
-    match (platform, system) {
-        ("mobile", "harmonyos") => "鸿蒙 HarmonyOS",
-        ("mobile", "ios") => "iOS",
-        ("mobile", _) => "Android",
-        ("watch", "wearos") => "WearOS",
-        ("watch", "ohos") => "鸿蒙 HarmonyOS",
-        ("watch", "watchos") => "watchOS",
-        (_, "linux") => "Linux",
-        (_, "macos") => "macOS",
-        _ => "Windows",
     }
 }
 
@@ -620,7 +578,7 @@ pub async fn delete_desktop_version(body: &str, ctx: &AdminCtx, pool: &MySqlPool
     let platform = normalize_platform(str_of(&data, "platform").trim());
     let raw_system = str_of(&data, "system").trim().to_string();
     let system = if raw_system.is_empty() {
-        default_system(&platform)
+        default_system(&platform).to_string()
     } else {
         normalize_system(&platform, &raw_system)
     };

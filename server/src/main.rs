@@ -4,6 +4,7 @@ mod config;
 mod db;
 mod debug;
 mod handlers;
+mod platform_catalog;
 mod rate_limit;
 mod response;
 mod schema;
