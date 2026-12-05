@@ -692,6 +692,26 @@ fn lx_pattern_rules() -> Value {
     ])
 }
 
+/// 音质不支持识别规则（单点取 Core plugins::error_patterns 常量，三端一致式）
+fn quality_unsupported_rules() -> Value {
+    json_rules_from_core(xianyu_core::plugins::error_patterns::quality_unsupported_patterns())
+}
+
+/// 平台级能力缺失识别规则（单点取 Core plugins::error_patterns 常量）
+fn platform_banned_rules() -> Value {
+    json_rules_from_core(xianyu_core::plugins::error_patterns::platform_banned_patterns())
+}
+
+/// Core &str 正则常量 → 下发规则数组（desc 即式子原文，便于管理端辨认）
+fn json_rules_from_core(patterns: &[&str]) -> Value {
+    Value::Array(
+        patterns
+            .iter()
+            .map(|p| json!({ "pattern": p, "desc": p }))
+            .collect(),
+    )
+}
+
 /// 歌曲级错误识别规则（对齐 SONG_LEVEL_ERROR_PATTERNS，不区分大小写）
 fn song_level_error_rules() -> Value {
     json!([
@@ -733,12 +753,26 @@ pub async fn build_format_rules_payload(pool: &MySqlPool) -> Value {
         .as_ref()
         .and_then(|o| o.get("songLevelErrorPatterns").filter(|v| v.is_array()).cloned())
         .unwrap_or_else(song_level_error_rules);
+    let quality_unsupported = override_cfg
+        .as_ref()
+        .and_then(|o| {
+            o.get("qualityUnsupportedPatterns")
+                .filter(|v| v.is_array())
+                .cloned()
+        })
+        .unwrap_or_else(quality_unsupported_rules);
+    let platform_banned = override_cfg
+        .as_ref()
+        .and_then(|o| o.get("platformBannedPatterns").filter(|v| v.is_array()).cloned())
+        .unwrap_or_else(platform_banned_rules);
     let canonical = json!({
         "lx": rules.lx,
         "musicfree": rules.musicfree,
         "musicfreeExclude": rules.musicfree_exclude,
         "anime": rules.anime,
         "song": song_errors,
+        "qualityUnsupported": quality_unsupported,
+        "platformBanned": platform_banned,
         "baka": BAKA_V2_MARKER,
     });
     let rules_version = sha256_hex(canonical.to_string().as_bytes())[..12].to_string();
@@ -750,6 +784,8 @@ pub async fn build_format_rules_payload(pool: &MySqlPool) -> Value {
         "animePatterns": rules.anime,
         "bakaV2Marker": BAKA_V2_MARKER,
         "songLevelErrorPatterns": song_errors,
+        "qualityUnsupportedPatterns": quality_unsupported,
+        "platformBannedPatterns": platform_banned,
     })
 }
 
@@ -801,6 +837,8 @@ const RULE_OVERRIDE_KEYS: &[&str] = &[
     "musicfreeExcludePatterns",
     "animePatterns",
     "songLevelErrorPatterns",
+    "qualityUnsupportedPatterns",
+    "platformBannedPatterns",
 ];
 
 /// 校验管理端提交的 plugin_format_rules 覆盖配置：
@@ -1273,6 +1311,47 @@ mod tests {
         for k in ["lxPatterns", "musicfreePatterns", "musicfreeExcludePatterns", "animePatterns"] {
             assert!(payload.get(k).and_then(Value::as_array).map(|a| !a.is_empty()).unwrap_or(false), "{k} 缺失或为空");
         }
+    }
+
+    #[test]
+    fn error_pattern_rules_from_core_single_source() {
+        // 新键内置默认取 Core plugins::error_patterns 常量（三端单点），
+        // 规则项带 pattern 且正则可编译。
+        for (rules, sample) in [
+            (quality_unsupported_rules(), "不支持 flac 音质"),
+            (platform_banned_rules(), "未开放平台，请升级卡密"),
+        ] {
+            let arr = rules.as_array().expect("规则必须是数组");
+            assert!(!arr.is_empty());
+            for item in arr {
+                let p = item.get("pattern").and_then(Value::as_str).expect("缺少 pattern");
+                Regex::new(p).expect("内置规则必须可编译");
+            }
+            // 抽样命中：规则集里至少一条能匹配对应形态报错。
+            let hit = arr.iter().any(|item| {
+                item.get("pattern").and_then(Value::as_str)
+                    .and_then(|p| Regex::new(&format!("(?i){p}")).ok())
+                    .map(|re| re.is_match(sample))
+                    .unwrap_or(false)
+            });
+            assert!(hit, "规则集应命中样本: {sample}");
+        }
+    }
+
+    #[test]
+    fn validate_plugin_format_rules_accepts_new_error_keys() {
+        // 新键可覆盖（数组 + 可编译 pattern），未知键仍拒绝。
+        assert!(validate_plugin_format_rules(&json!({
+            "qualityUnsupportedPatterns": [{ "pattern": "自定义音质不支持" }],
+            "platformBannedPatterns": [{ "pattern": "平台熔断", "require": "kuku" }],
+        }))
+        .is_ok());
+        assert!(validate_plugin_format_rules(&json!({
+            "qualityUnsupportedPatterns": [{ "pattern": "([" }]
+        }))
+        .is_err());
+        assert!(validate_plugin_format_rules(&json!({ "platformBannedPatterns": "x" })).is_err());
+        assert!(validate_plugin_format_rules(&json!({ "noSuchKey": [] })).is_err());
     }
 
     // ---------- 正则校验（管理端保存规则用） ----------

@@ -199,10 +199,50 @@ fn lanzou_page_size(html: &str) -> Option<u64> {
     }
 }
 
-/// 混合式解析，两种页面形态：
+/// Core 分享解析结果（share_parse_json）→ 直链提取（纯函数，可单测锁定）：
+/// 取首个 token 为 Core 直链形态（`dom + /file/ + url`）的文件。Core 的
+/// parse_share 在页面解析失败时不报错、而是把 token 回填为分享页/子页
+/// 地址，两者都不含 `/file/` 路径段，据此区分并视为未解析。
+fn core_lanzou_direct(result: &serde_json::Value) -> Option<String> {
+    let files = result.get("files")?.as_array()?;
+    files.iter().find_map(|f| {
+        let token = f.get("token").and_then(|t| t.as_str()).unwrap_or("");
+        (token.starts_with("http") && token.contains("/file/")).then(|| token.to_string())
+    })
+}
+
+/// 蓝奏云分享解析入口：主路径切 Core `cloud::lanzou::dispatch(parse_share)`
+/// 全流程（2026-10 改版页面形态：iframe 子页 / isngis 签名 + apifile
+/// ajaxfile.php，网络由 Core 自带 reqwest 完成，含多文件页遍历）；
+/// Core 未覆盖或未解析出直链（含 lanosu 漂移域被 Core parser 拒绝、/fn?
+/// 中转页旧形态）时回落 Server 既有编排，行为保持。
+async fn lanzou_resolve(url: &str, pwd: &str) -> Result<(String, Option<u64>), String> {
+    let req = xianyu_core::cloud::types::CloudReq {
+        provider: "lanzou".to_string(),
+        op: "parse_share".to_string(),
+        cred: serde_json::json!({}),
+        params: serde_json::json!({ "url": url, "pwd": pwd }),
+    };
+    match xianyu_core::cloud::lanzou::dispatch(&req).await {
+        Ok(out) => {
+            if let Some(direct) = core_lanzou_direct(&out.result) {
+                // Core parse_share 不提取分享页 meta 文件大小，此处 None，
+                // 由 /api/dl 的 HEAD 直链探测兜底（probe_direct_size）。
+                return Ok((direct, None));
+            }
+            tracing::debug!("Core 蓝奏解析未得到直链，回落 Server 编排: {url}");
+        }
+        Err((_, e)) => {
+            tracing::debug!("Core 蓝奏解析失败，回落 Server 编排: {url}: {e}");
+        }
+    }
+    legacy_lanzou_resolve(url, pwd).await
+}
+
+/// Server 既有混合式解析（兜底路径），两种页面形态：
 /// A 带密码页：页面 JS 直接内嵌 isngis 签名 + ajaxfile.php 地址，POST {sign, kd, p:密码}
 /// B 无密码页：/fn? 中转页 → 抠 wp_sign/ajaxdata/domain1/domain2 → POST 换直链
-async fn lanzou_resolve(url: &str, pwd: &str) -> Result<(String, Option<u64>), String> {
+async fn legacy_lanzou_resolve(url: &str, pwd: &str) -> Result<(String, Option<u64>), String> {
     let cookie_jar = Arc::new(reqwest::cookie::Jar::default());
     let client = reqwest::Client::builder()
         .user_agent(BROWSER_UA)
@@ -324,6 +364,14 @@ async fn lanzou_resolve(url: &str, pwd: &str) -> Result<(String, Option<u64>), S
 }
 
 // ===================== 中国移动云盘（139）解析 =====================
+//
+// Core 边界说明（mobile139 v2 改版后无法收敛到 Core 入口）：Core
+// cloud::mobile139 已下线旧 AES 加密通道（encryptMsg/PVGDwmcvfs1uV3d1
+// 密钥族整体移除），分享直链 share_direct_link 改为 dlFromOutLinkV3 且
+// 强制要求登录态 cred（匿名一律 200000401 IP 鉴权失败）。/api/dl 是
+// 匿名代理解析（无任何 139 凭据），只能走旧的匿名 getContentInfoFromOutLink
+// → presentURL 流程——该流程在 Core 已无对应实现，故 139 的加密通道、
+// linkID 提取与解析编排保留在 Server，属 Server 独有而非重复。
 
 /// 分享接口 AES-128-CBC 密钥（web 端硬编码，与 OpenList 驱动一致）
 const YUN139_AES_KEY: &[u8; 16] = b"PVGDwmcvfs1uV3d1";
@@ -618,6 +666,52 @@ mod tests {
         assert!(is_yun139_share_url("https://yun.139.com/share/abc123"));
         assert!(!is_yun139_share_url("https://yun.139.com/other"));
         assert!(!is_yun139_share_url("https://pan.baidu.com/share/abc"));
+    }
+
+    // ── Core resolve 路径：share_parse_json 直链提取（纯函数） ──
+
+    #[test]
+    fn core_lanzou_direct_extraction() {
+        use serde_json::json;
+        // 单文件页：Core parse_share 解析成功，token 即直链。
+        let ok = json!({
+            "providerId": "lanzou",
+            "files": [{ "id": "u", "name": "a.flac", "isDir": false, "size": 0,
+                        "token": "https://dev.lanrar.com/file/abc" }],
+            "directPlayable": true,
+        });
+        assert_eq!(
+            super::core_lanzou_direct(&ok),
+            Some("https://dev.lanrar.com/file/abc".to_string())
+        );
+        // 页面解析失败：Core 回填 token=分享页地址（不含 /file/）→ 视为未解析（回落 Server 编排）。
+        let fallback = json!({
+            "providerId": "lanzou",
+            "files": [{ "id": "u", "name": "a.flac", "isDir": false, "size": 0,
+                        "token": "https://lanzoui.com/s/abc" }],
+            "directPlayable": true,
+        });
+        assert_eq!(super::core_lanzou_direct(&fallback), None);
+        // 多文件页：子页地址（解析失败回填）被跳过，取首个直链。
+        let multi = json!({
+            "providerId": "lanzou",
+            "files": [
+                { "id": "a", "name": "x.flac", "token": "https://sub.lanzouw.com/file123.html" },
+                { "id": "b", "name": "y.mp3", "token": "https://dev.lanrar.com/file/def" },
+            ],
+            "directPlayable": true,
+        });
+        assert_eq!(
+            super::core_lanzou_direct(&multi),
+            Some("https://dev.lanrar.com/file/def".to_string())
+        );
+        // 缺 files / 空数组 / 缺 token → None。
+        assert_eq!(super::core_lanzou_direct(&json!({})), None);
+        assert_eq!(super::core_lanzou_direct(&json!({ "files": [] })), None);
+        assert_eq!(
+            super::core_lanzou_direct(&json!({ "files": [{ "id": "a" }] })),
+            None
+        );
     }
 
     // ── 分享页 meta 大小解析（Core parse_meta_page_size 内核） ──

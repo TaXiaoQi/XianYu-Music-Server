@@ -95,7 +95,7 @@
           <pre v-if="showMerged && mergedRules" class="rules-json readonly">{{ mergedJson }}</pre>
 
           <label class="rules-field">
-            <span>覆盖配置（JSON，键：lxPatterns / musicfreePatterns / musicfreeExcludePatterns / animePatterns / songLevelErrorPatterns）</span>
+            <span>覆盖配置（JSON，键：lxPatterns / musicfreePatterns / musicfreeExcludePatterns / animePatterns / songLevelErrorPatterns / qualityUnsupportedPatterns / platformBannedPatterns）</span>
             <textarea
               v-model="rulesText"
               rows="10"
@@ -209,6 +209,8 @@ const mergedRules = ref<{
   musicfreeExcludePatterns: unknown[]
   animePatterns: unknown[]
   songLevelErrorPatterns: unknown[]
+  qualityUnsupportedPatterns: unknown[]
+  platformBannedPatterns: unknown[]
 } | null>(null)
 const overrideEmpty = ref(true)
 const rulesText = ref('')
