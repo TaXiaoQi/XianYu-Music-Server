@@ -3,6 +3,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::sync_store::{now_str, now_ts};
 
+/// 歌单同步 song_hash 判定/重算单点（Core `music::sync_song_hash`）。
+/// Server 侧仅保留计数器 + warn 日志观测面，键值结果一律以 Core 为准。
+use xianyu_core::music::sync_song_hash as core;
+
 /// 歌单同步的纯合并逻辑：从 file_sync_upload_finish 中抽出，
 /// 旧 v1 action 与新 v2 action 共用。全部函数不触碰 DB / 网络。
 
@@ -214,7 +218,8 @@ pub fn ensure_cloud_ids(snapshot: Value) -> (Value, bool) {
 }
 
 /// 歌曲在下载 diff 中的比较键。
-/// 客户端上传的 song_hash 不再直接信任：
+/// 客户端上传的 song_hash 不再直接信任（判定/重算逻辑单点复用 Core
+/// `xianyu_core::music::sync_song_hash`，本函数仅在其外围包一层观测面）：
 /// - 非空时先校验格式（32 位小写 hex，md5 输出形态）；
 /// - 服务端用与客户端 playlistSyncSong.generateSongHash 逐字对齐的 fallback
 ///   算法重算比对：不一致时以服务端重算为准，warn 日志 + 计数；
@@ -226,11 +231,11 @@ pub fn ensure_cloud_ids(snapshot: Value) -> (Value, bool) {
 /// - 其余：md5("{title||name}|{artist}|local")
 pub(crate) fn song_diff_key(song: &Value) -> String {
     if let Some(h) = song.get("song_hash").and_then(Value::as_str).filter(|h| !h.is_empty()) {
-        if !is_valid_song_hash_format(h) {
+        if !core::is_valid_song_hash_format(h) {
             SONG_HASH_INVALID.fetch_add(1, Ordering::Relaxed);
             tracing::warn!("song_hash 格式非法（需 32 位小写 hex），忽略客户端值: {}", h);
         } else {
-            return match recompute_diff_key(song) {
+            return match core::recompute_diff_key(song) {
                 Some(server_key) if server_key == h => h.to_string(),
                 Some(server_key) => {
                     SONG_HASH_MISMATCH.fetch_add(1, Ordering::Relaxed);
@@ -247,15 +252,15 @@ pub(crate) fn song_diff_key(song: &Value) -> String {
     }
     // 无 / 非法 song_hash：走与旧行为一致的兜底（无 title 时仍产出 md5("|artist|local")，
     // 避免空键导致去重串桶）
-    recompute_diff_key(song).unwrap_or_else(|| {
+    core::recompute_diff_key(song).unwrap_or_else(|| {
         let artist = song.get("artist").and_then(Value::as_str).unwrap_or("");
         md5_hex(&format!("|{}|local", artist))
     })
 }
 
-/// song_hash 合法形态：32 位小写 hex（md5 输出）。
+/// song_hash 合法形态：32 位小写 hex（md5 输出）。单点实现见 Core。
 pub(crate) fn is_valid_song_hash_format(h: &str) -> bool {
-    h.len() == 32 && h.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    core::is_valid_song_hash_format(h)
 }
 
 /// song_hash 校验统计（测试 / 运维观察用）。
@@ -270,48 +275,6 @@ pub(crate) fn song_hash_sanitize_stats() -> (u64, u64, u64) {
 static SONG_HASH_MISMATCH: AtomicU64 = AtomicU64::new(0);
 static SONG_HASH_INVALID: AtomicU64 = AtomicU64::new(0);
 static SONG_HASH_UNVERIFIABLE: AtomicU64 = AtomicU64::new(0);
-
-/// 服务端复刻客户端 fallback 算法重算比较键。
-/// 返回 None 表示输入不足以重算（无 path 且无 title/name，无法判定归属）。
-/// 批量场景开销：md5 为常数代价（<1µs 量级/条），万级歌单全量重算可忽略。
-fn recompute_diff_key(song: &Value) -> Option<String> {
-    let path = song.get("path").and_then(Value::as_str).unwrap_or("");
-    if !path.is_empty() && fallback_is_online(song) {
-        return Some(md5_hex(path));
-    }
-    let name = first_non_empty_str(song, &["title", "name"]);
-    if name.is_empty() {
-        // 客户端算法虽仍可产出 md5("|artist|local")，但该输入无法证明归属，
-        // 视为不可重算：保留客户端值（调用方决定兜底行为）
-        return None;
-    }
-    let artist = song.get("artist").and_then(Value::as_str).unwrap_or("");
-    Some(md5_hex(&format!("{}|{}|local", name, artist)))
-}
-
-fn first_non_empty_str<'a>(song: &'a Value, keys: &[&str]) -> &'a str {
-    for k in keys {
-        if let Some(s) = song.get(*k).and_then(Value::as_str) {
-            if !s.is_empty() {
-                return s;
-            }
-        }
-    }
-    ""
-}
-
-fn fallback_is_online(song: &Value) -> bool {
-    match song.get("source_type").and_then(Value::as_str) {
-        Some("remote") | Some("plugin") => return true,
-        _ => {}
-    }
-    let path = song.get("path").and_then(Value::as_str).unwrap_or("");
-    path.starts_with("remote://")
-        || path.starts_with("lx://")
-        || path.starts_with("plugin://")
-        || path.starts_with("http://")
-        || path.starts_with("https://")
-}
 
 #[cfg(test)]
 mod tests {
@@ -512,5 +475,32 @@ mod tests {
         let arr = fixed["playlists"].as_array().unwrap();
         assert_eq!(arr[0]["cloudId"], json!("c1"));
         assert!(!arr[1]["cloudId"].as_str().unwrap().is_empty());
+    }
+
+    #[test]
+    fn server_song_diff_key_matches_core_single_point() {
+        // Server fallback 包装层结果 == Core 直调结果（跨仓契约对照，Core 漂移即在 Server CI 报警）。
+        let cases = vec![
+            json!({"path": "lx://wy/1", "song_hash": md5_hex("lx://wy/1")}),
+            json!({"path": "lx://wy/1", "song_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}),
+            json!({"title": "Song", "artist": "A", "song_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}),
+            json!({"artist": "A", "song_hash": "0123456789abcdef0123456789abcdef"}),
+            json!({"path": "lx://wy/1", "song_hash": "client-hash"}),
+            json!({"path": "lx://wy/1", "syncType": "online"}),
+            json!({"source_type": "remote", "path": "remote://a"}),
+            json!({"path": "https://example.com/a.mp3"}),
+            json!({"path": "C:/m/f.mp3", "title": "Song", "name": "Song", "artist": "A"}),
+            json!({"path": "C:/m/f.mp3", "title": "", "name": "Song2", "artist": ""}),
+            json!({"artist": "A"}),
+            json!({}),
+        ];
+        for song in &cases {
+            assert_eq!(
+                song_diff_key(song),
+                core::song_diff_key(song),
+                "case={}",
+                song
+            );
+        }
     }
 }

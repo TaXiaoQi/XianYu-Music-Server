@@ -38,7 +38,7 @@ flate2 = "1"
 # 共享核心（纯逻辑层）：只复用 music::playlist_link / cloud::parser / cloud::lanzou 纯解析 / version::compare_versions。
 # Core 无 feature 门控，default-features=false 仅禁用其隐含默认特性集（未定义任何 feature 时为空操作）；
 # 全量依赖随 git rev 编译（含其自身重依赖），构建体积换单点复用。
-xianyu_core = { git = "https://github.com/TaXiaoQi/XianYu-Music-Core.git", rev = "ed3a3c7", default-features = false }
+xianyu_core = { git = "https://github.com/TaXiaoQi/XianYu-Music-Core.git", rev = "7202283", default-features = false }
 
 # 生产环境(Linux)专用：同步快照可达 16MB，高频上传下 glibc malloc 堆碎片化
 # 会让 RSS 爬到数百 MB 后不回落（2026-11-07 排查结论，非泄漏而是碎片）。

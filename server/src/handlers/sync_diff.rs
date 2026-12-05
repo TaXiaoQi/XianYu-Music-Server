@@ -105,7 +105,7 @@ pub fn compute_download_ops(snapshot: &Value, local: &[LocalPlaylistReport]) -> 
             .song_hashes
             .iter()
             .map(|s| s.as_str())
-            .filter(|h| super::sync_merge::is_valid_song_hash_format(h))
+            .filter(|h| xianyu_core::music::sync_song_hash::is_valid_song_hash_format(h))
             .collect();
         let tombstones = tombstone_paths(cloud_pl);
 
