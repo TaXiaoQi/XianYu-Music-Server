@@ -4613,7 +4613,7 @@ checksum = "1ffae5123b2d3fc086436f8834ae3ab053a283cfac8fe0a0b8eaae044768a4c4"
 [[package]]
 name = "xianyu_core"
 version = "0.1.0"
-source = "git+https://github.com/TaXiaoQi/XianYu-Music-Core.git?rev=c91c401#c91c401184aeadc9d62680638b19771d73790c52"
+source = "git+https://github.com/TaXiaoQi/XianYu-Music-Core.git?rev=ed3a3c7#ed3a3c7a41b566bfd3acfd773caacfd05ec84ce2"
 dependencies = [
  "aes",
  "ape-decoder",
@@ -4669,7 +4669,7 @@ dependencies = [
 [[package]]
 name = "xy-plugin-host"
 version = "0.1.0"
-source = "git+https://github.com/TaXiaoQi/XianYu-Music-Core.git?rev=c91c401#c91c401184aeadc9d62680638b19771d73790c52"
+source = "git+https://github.com/TaXiaoQi/XianYu-Music-Core.git?rev=ed3a3c7#ed3a3c7a41b566bfd3acfd773caacfd05ec84ce2"
 dependencies = [
  "base64 0.22.1",
  "encoding_rs",
