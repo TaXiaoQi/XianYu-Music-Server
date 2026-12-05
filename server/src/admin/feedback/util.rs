@@ -60,26 +60,13 @@ pub(crate) fn admin_data_url_to_bytes(data_url: &str) -> Option<Vec<u8>> {
 }
 
 pub(crate) fn compress_and_save_admin_feedback_image(bytes: &[u8], name: &str, max_w: u32, quality: u32) -> Option<String> {
-    use image::GenericImageView;
-    let img = image::load_from_memory(bytes).ok()?;
-    let (w, h) = img.dimensions();
-    let (nw, nh) = if w > max_w {
-        (max_w, (h * max_w / w).max(1))
-    } else {
-        (w, h)
-    };
-    let resized = img.resize_exact(nw, nh, image::imageops::FilterType::Lanczos3);
-    let rgb = resized.to_rgb8();
+    let encoded = crate::image_compress::compress_jpeg(bytes, max_w, quality)?;
     let dir = admin_feedback_img_dir();
     if std::fs::create_dir_all(&dir).is_err() {
         return None;
     }
     let path = dir.join(name);
-    let file = std::fs::File::create(&path).ok()?;
-    if image::codecs::jpeg::JpegEncoder::new_with_quality(std::io::BufWriter::new(file), quality as u8)
-        .encode(&rgb, nw, nh, image::ExtendedColorType::Rgb8)
-        .is_err()
-    {
+    if !crate::image_compress::write_jpeg_file(&encoded, &path) {
         return None;
     }
     Some(format!("/uploads/feedback/{}", name))
