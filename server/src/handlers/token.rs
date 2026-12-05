@@ -101,9 +101,7 @@ const USER_BOUND_ACTIONS: &[&str] = &[
     // account lifecycle
     "delete_account",
     "preverify_delete_account",
-    // watch 联动：命令中继 + 设备在线状态（需本账号 token）
-    "watch_submit_command",
-    "watch_poll_command",
+    // watch 联动：设备在线状态（需本账号 token）；命令中继走 watch_relay WebSocket
     "watch_phone_ping",
     "watch_phone_query",
 ];

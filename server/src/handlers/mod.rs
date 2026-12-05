@@ -163,9 +163,7 @@ pub async fn dispatch(action: &str, body: &str, ctx: ReqCtx, pool: &MySqlPool) -
         "email_login" => email_auth::login(body, ctx, pool).await,
         "email_reset_password" => email_auth::reset_password(body, ctx, pool).await,
         "email_get_profile" => email_auth::get_profile(body, ctx, pool).await,
-        // watch 联动（手表↔手机 命令中继 + 在线状态）
-        "watch_submit_command" => watch::watch_submit_command(body, ctx, pool).await,
-        "watch_poll_command" => watch::watch_poll_command(body, ctx, pool).await,
+        // watch 联动（手表↔手机 设备在线状态；命令中继走 watch_relay WebSocket）
         "watch_phone_ping" => watch::watch_phone_ping(body, ctx, pool).await,
         "watch_phone_query" => watch::watch_phone_query(body, ctx, pool).await,
         _ => {

@@ -275,9 +275,9 @@ pub async fn list_data_groups(_body: &str, _ctx: &AdminCtx, pool: &MySqlPool) ->
     push(
         "运行状态",
         "device_status",
-        "设备状态与指令",
-        "设备在线状态与远程控制指令队列",
-        sum_counts(pool, &["device_presence", "watch_commands"]).await,
+        "设备在线状态",
+        "设备在线状态",
+        sum_counts(pool, &["device_presence"]).await,
     );
     push(
         "运行状态",
@@ -311,7 +311,7 @@ fn group_parts(key: &str) -> Option<Vec<(&'static str, &'static str)>> {
         "quota_logs" => Some(vec![("大师配额扣减", "master_quota_usage_log")]),
         "shares" => Some(vec![("分享链接", "share_log"), ("分享浏览", "share_views"), ("分享操作", "share_actions")]),
         "email_logs" => Some(vec![("邮件发送", "email_send_log"), ("邮箱验证码", "email_verify_codes"), ("测试发送", "email_test_logs"), ("测试验证码", "email_test_codes")]),
-        "device_status" => Some(vec![("设备在线状态", "device_presence"), ("远程指令队列", "watch_commands")]),
+        "device_status" => Some(vec![("设备在线状态", "device_presence")]),
         "temp_data" => Some(vec![("人机验证", "human_captcha_challenges"), ("限流计数", "auth_rate_limits"), ("API 限流事件", "api_rate_events"), ("临时封禁", "api_temp_blocks"), ("TV 授权码", "tv_login_codes")]),
         _ => None,
     }
@@ -544,7 +544,7 @@ pub async fn clear_data_group(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> R
             }
         }
         "device_status" => {
-            cleared = del_table(pool, "device_presence").await + del_table(pool, "watch_commands").await;
+            cleared = del_table(pool, "device_presence").await;
         }
         "temp_data" => {
             for t in ["human_captcha_challenges", "auth_rate_limits", "api_rate_events", "api_temp_blocks", "tv_login_codes"] {
