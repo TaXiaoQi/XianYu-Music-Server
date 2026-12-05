@@ -415,106 +415,25 @@ import { mobileConfirm, removeBackdropBlur } from '@/utils/mobileDialog'
 import { fmtDateTime } from '@/utils/time'
 import { formatOsVersion } from '@/utils/osVersion'
 import { detectPackageMeta, detectPackageVersion, packageMetaLabel, PACKAGE_ALLOWED_EXT } from '@/utils/packageDetect'
+import { formatFileSize, readFileAsBase64 } from '@/utils/format'
+import {
+  ARCH_META,
+  PLATFORMS,
+  SYSTEM_META,
+  archLabelOf,
+  archOf,
+  channelOf,
+  defaultArch,
+  defaultSystem,
+  platformLabelKey,
+  platformLabelOf,
+  platformOf,
+  systemLabelKey,
+  systemLabelOf,
+  systemOf,
+} from '@/composables/version/versionMeta'
+import type { PlatformKey } from '@/composables/version/versionMeta'
 import BatchPublishModal from '@/components/BatchPublishModal.vue'
-
-type PlatformKey = 'desktop' | 'mobile' | 'watch'
-
-const PLATFORMS: { key: PlatformKey; label: string }[] = [
-  { key: 'desktop', label: '桌面端' },
-  { key: 'mobile', label: '移动端' },
-  { key: 'watch', label: '腕上端' },
-]
-
-function platformOf(item: any): PlatformKey {
-  const p = item?.platform
-  return p === 'mobile' || p === 'watch' ? p : 'desktop'
-}
-
-function channelOf(item: any): 'stable' | 'beta' {
-  return item?.channel === 'beta' ? 'beta' : 'stable'
-}
-
-function platformLabelKey(key: string): string {
-  return PLATFORMS.find(p => p.key === key)?.label || '桌面端'
-}
-
-function platformLabelOf(item: any): string {
-  return platformLabelKey(platformOf(item))
-}
-
-const SYSTEM_META: Record<PlatformKey, { key: string; label: string }[]> = {
-  desktop: [
-    { key: 'windows', label: 'Windows' },
-    { key: 'linux', label: 'Linux' },
-    { key: 'macos', label: 'macOS' },
-  ],
-  mobile: [
-    { key: 'android', label: 'Android' },
-    { key: 'harmonyos', label: '鸿蒙' },
-    { key: 'ios', label: 'iOS' },
-  ],
-  watch: [
-    { key: 'wearos', label: 'WearOS' },
-    { key: 'ohos', label: '鸿蒙' },
-    { key: 'watchos', label: 'watchOS' },
-  ],
-}
-
-function defaultSystem(platform: PlatformKey): string {
-  if (platform === 'mobile') return 'android'
-  if (platform === 'watch') return 'wearos'
-  return 'windows'
-}
-
-function systemOf(item: any): string {
-  const s = item?.system
-  return s || defaultSystem(platformOf(item))
-}
-
-function systemLabelKey(platform: PlatformKey, system: string): string {
-  return SYSTEM_META[platform]?.find(s => s.key === system)?.label || '默认'
-}
-
-const ARCH_META: Record<PlatformKey, { key: string; label: string }[]> = {
-  desktop: [
-    { key: 'x86', label: 'x86_64' },
-    { key: 'arm64', label: 'ARM64' },
-  ],
-  mobile: [
-    { key: 'arm64', label: 'ARM64' },
-  ],
-  watch: [
-    { key: 'arm32', label: 'ARM32' },
-    { key: 'arm64', label: 'ARM64' },
-  ],
-}
-
-function defaultArch(platform: PlatformKey): string {
-  if (platform === 'desktop') return 'x86'
-  return 'arm64'
-}
-
-function archOf(item: any): string {
-  const a = item?.arch
-  if (a === 'x86' || a === 'arm32' || a === 'arm64') return a
-  return defaultArch(platformOf(item))
-}
-
-function archLabelOf(item: any): string {
-  const a = archOf(item)
-  return a === 'x86' ? 'x86_64' : a === 'arm32' ? 'ARM32' : 'ARM64'
-}
-
-function systemLabelOf(item: any): string {
-  return systemLabelKey(platformOf(item), systemOf(item))
-}
-
-function formatFileSize(bytes: number): string {
-  if (!bytes) return '-'
-  if (bytes < 1024) return bytes + ' B'
-  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB'
-  return (bytes / (1024 * 1024)).toFixed(1) + ' MB'
-}
 
 function openUrl(url: string) {
   if (url) window.open(url, '_blank')
@@ -821,15 +740,6 @@ function applyDetectedMeta(fileName: string) {
 }
 
 function triggerDesktopFileInput() { desktopFileInputRef.value?.click() }
-
-function readFileAsBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(String(reader.result || '').split(',')[1] || '')
-    reader.onerror = () => reject(new Error('文件读取失败'))
-    reader.readAsDataURL(file)
-  })
-}
 
 // ===== 内测名单 =====
 const betaModalVisible = ref(false)

@@ -2,6 +2,7 @@ import { computed, ref } from 'vue'
 import { showToast } from '@/api/client'
 import type { ApiResponse } from '@/api/client'
 import { detectPackageMeta, detectPackageVersion, packageMetaLabel, PACKAGE_ALLOWED_EXT } from '@/utils/packageDetect'
+import { formatFileSize, readFileAsBase64 } from '@/utils/format'
 import { uploadPackage } from '@/api/version'
 import type { VersionDraft } from './useVersionDraft'
 
@@ -242,22 +243,6 @@ export function useVersionChannel(draft: VersionDraft) {
     desktopPackageFileDraft.value = file
     desktopPackageDraft.value = { fileName: file.name, fileSize: file.size, fileBase64: '' }
     desktopChannelLinkDraft.value = ''
-  }
-
-  function formatFileSize(bytes: number): string {
-    if (!bytes) return '-'
-    if (bytes < 1024) return bytes + ' B'
-    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB'
-    return (bytes / (1024 * 1024)).toFixed(1) + ' MB'
-  }
-
-  function readFileAsBase64(file: File): Promise<string> {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader()
-      reader.onload = () => resolve(String(reader.result || '').split(',')[1] || '')
-      reader.onerror = () => reject(new Error('文件读取失败'))
-      reader.readAsDataURL(file)
-    })
   }
 
   return {
