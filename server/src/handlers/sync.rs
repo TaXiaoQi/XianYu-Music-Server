@@ -823,8 +823,11 @@ pub async fn plugin_sync_delete(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Re
 
 fn settings_file_name(platform: &str) -> String {
     match platform {
+        // 公共层：三端共有设置，canonical 键逐字段 LWW
+        "common" => "settings_common.json".to_string(),
         "desktop" => "settings_desktop.json".to_string(),
         "mobile" => "settings_mobile.json".to_string(),
+        "watch" => "settings_watch.json".to_string(),
         _ => "settings.json".to_string(),
     }
 }
@@ -860,7 +863,13 @@ pub async fn settings_sync_download(body: &str, ctx: ReqCtx, pool: &MySqlPool) -
     }
     let platform = str_of(&data, "platform").trim().to_string();
     let file_name = settings_file_name(&platform);
-    if platform == "desktop" || platform == "mobile" {
+    if platform == "common" {
+        if let Ok(v) = read_snapshot(pool, &ciyuanxi_id, &file_name).await {
+            return ctx.ok("获取成功", v);
+        }
+        return ctx.ok("暂无同步数据", json!({ "settings": null }));
+    }
+    if platform == "desktop" || platform == "mobile" || platform == "watch" {
         if let Ok(v) = read_snapshot(pool, &ciyuanxi_id, &file_name).await {
             return ctx.ok("获取成功", v);
         }
