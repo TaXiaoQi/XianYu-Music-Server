@@ -768,7 +768,7 @@ pub fn handle_api(action: &str, body: &str, ctx: ReqCtx) -> Response {
             let ciyuanxi_id = str_of(&data, "user_id");
             let platform = str_of(&data, "platform");
             let key = match platform.as_str() {
-                "desktop" | "mobile" => format!("settings_sync_{}", platform),
+                "common" | "desktop" | "mobile" | "watch" => format!("settings_sync_{}", platform),
                 _ => "settings_sync".to_string(),
             };
             let save = json!({ "version": 1, "uploaded_at": now_string(), "timestamp": now_ts(), "settings": data.get("settings").cloned().unwrap_or(Value::Null) });
@@ -781,7 +781,7 @@ pub fn handle_api(action: &str, body: &str, ctx: ReqCtx) -> Response {
             let ciyuanxi_id = str_of(&data, "user_id");
             let platform = str_of(&data, "platform");
             let (key, legacy) = match platform.as_str() {
-                "desktop" | "mobile" => (format!("settings_sync_{}", platform), true),
+                "common" | "desktop" | "mobile" | "watch" => (format!("settings_sync_{}", platform), true),
                 _ => ("settings_sync".to_string(), false),
             };
             let v = get_map_value(&state, &key, &ciyuanxi_id)
