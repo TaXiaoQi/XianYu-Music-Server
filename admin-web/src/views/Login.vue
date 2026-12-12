@@ -38,8 +38,8 @@
       </form>
     </div>
     <footer class="login-icp">
-      <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener">{{ siteIcp || '粤ICP备XXXXXXXXXX号-1' }}</a><br>
-      <a :href="psBeianUrl" target="_blank" rel="noopener">{{ sitePs || '粤公网安备 XXXXXXXXXXXXXX号' }}</a>
+      <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener">{{ siteIcp || '粤ICP备2026149270号-1' }}</a><br>
+      <a :href="psBeianUrl" target="_blank" rel="noopener">{{ sitePs || '粤公网安备44010602017356号' }}</a>
     </footer>
   </div>
 </template>
@@ -64,7 +64,7 @@ const timeoutTip = ref(false)
 // 公网安备跳转链接：从备案号中提取数字作为 code 参数
 const psBeianUrl = computed(() => {
   const digits = (sitePs.value || '').replace(/\D/g, '')
-  if (!digits) return 'https://beian.mps.gov.cn/#/query/webSearch?code=XXXXXXXXXXXXXX'
+  if (!digits) return 'https://beian.mps.gov.cn/#/query/webSearch?code=44010602017356'
   return `https://beian.mps.gov.cn/#/query/webSearch?code=${digits}`
 })
 
