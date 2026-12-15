@@ -131,6 +131,8 @@
               <div class="user-name-row">
                 <span class="user-name">{{ f.nickname || '匿名用户' }}</span>
                 <span v-if="f.platform && platformLabel(f.platform)" class="platform-badge" :class="`platform-${f.platform}`">{{ platformLabel(f.platform) }}</span>
+                <span v-if="systemTagOf(f).label" class="platform-badge system-badge" :class="`system-${systemTagOf(f).key}`">{{ systemTagOf(f).label }}</span>
+                <span v-if="f.app_version" class="platform-badge version-badge">{{ f.app_version }}</span>
               </div>
               <span class="user-id">{{ f.ciyuanxi_id || '后台创建' }}</span>
             </div>
@@ -221,9 +223,9 @@
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
               同意
             </button>
-            <button v-if="(f.status === 'pending' || (f.status === 'processing' && !isParticipant(f))) && !isBeta(f)" class="act-btn act-claim" :class="{ 'act-transfer': f.status === 'processing' && !isParticipant(f) }" @click="claim(f)">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-              {{ f.status === 'processing' && !isParticipant(f) ? '转认' : '认领' }}
+            <button v-if="f.status === 'pending' || (isBeta(f) && f.status === 'processing')" class="act-btn act-reject" @click="openReject(f)">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              拒绝
             </button>
             <button v-if="f.status === 'processing' && isParticipant(f) && !isBeta(f)" class="act-btn act-abandon" @click="abandon(f)">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M1 4v6h6"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
@@ -233,9 +235,9 @@
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
               完成
             </button>
-            <button v-if="f.status === 'pending' || (isBeta(f) && f.status === 'processing')" class="act-btn act-reject" @click="openReject(f)">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-              拒绝
+            <button v-if="(f.status === 'pending' || (f.status === 'processing' && !isParticipant(f))) && !isBeta(f)" class="act-btn act-claim" :class="{ 'act-transfer': f.status === 'processing' && !isParticipant(f) }" @click="claim(f)">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+              {{ f.status === 'processing' && !isParticipant(f) ? '转认' : '认领' }}
             </button>
           </div>
         </div>
@@ -489,6 +491,7 @@
           <div class="mfb-detail-user">
             <strong class="mfb-detail-name">{{ contentDetailItem.nickname || '匿名用户' }}</strong>
             <span v-if="contentDetailItem.platform && platformLabel(contentDetailItem.platform)" class="platform-badge" :class="`platform-${contentDetailItem.platform}`">{{ platformLabel(contentDetailItem.platform) }}</span>
+            <span v-if="systemTagOf(contentDetailItem).label" class="platform-badge system-badge" :class="`system-${systemTagOf(contentDetailItem).key}`">{{ systemTagOf(contentDetailItem).label }}</span>
             <span v-if="contentDetailItem.app_version" class="platform-badge version-badge">{{ contentDetailItem.app_version }}</span>
             <span v-if="contentDetailItem.category === 'appeal'" class="type-badge type-appeal">封禁申诉</span>
             <span v-else-if="contentDetailItem.feedback_type" class="type-badge" :class="contentDetailItem.feedback_type === 'suggestion' ? 'type-suggestion' : 'type-problem'">
@@ -540,6 +543,7 @@ import {
   isBeta,
   platformLabel,
   statusLabel,
+  systemTagOf,
 } from '@/composables/feedback/shared'
 import './MobilePage.css'
 
@@ -1282,6 +1286,14 @@ onUnmounted(() => { if (alertPollTimer) { clearInterval(alertPollTimer); alertPo
 .platform-desktop { background: rgba(59, 130, 246, 0.12); color: #3b82f6; }
 .platform-mobile { background: rgba(139, 92, 246, 0.12); color: #8b5cf6; }
 .platform-watch { background: rgba(20, 184, 166, 0.12); color: #14b8a6; }
+.version-badge { background: rgba(107, 114, 128, 0.14); color: #6b7280; }
+/* 系统标签（安卓/鸿蒙/苹果/Win/Linux/Mac），与桌面版同款配色 */
+.system-android { background: rgba(34, 197, 94, 0.12); color: #16a34a; }
+.system-harmony { background: rgba(0, 102, 255, 0.1); color: #0a6cd4; }
+.system-ios { background: rgba(100, 116, 139, 0.14); color: #475569; }
+.system-windows { background: rgba(0, 120, 212, 0.1); color: #0078d4; }
+.system-mac { background: rgba(120, 120, 120, 0.14); color: #555555; }
+.system-linux { background: rgba(234, 136, 0, 0.12); color: #b96b00; }
 .mfb-head-right { display: flex; align-items: center; gap: 5px; flex: 0 0 auto; }
 .type-badge {
   font-size: 10px; font-weight: 850;

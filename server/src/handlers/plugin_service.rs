@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 use axum::response::Response;
 use regex::Regex;
@@ -17,6 +17,22 @@ use crate::response::ReqCtx;
 /// 浏览器 UA：部分订阅源 / CDN 拒绝非浏览器请求
 const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
+// 插件格式判定 / 脚本头解析单点：直接取 Core `xianyu_core::plugins::format_rules`
+// （判定规则、脚本头解析、规则覆盖合并均已下沉到 Core，含单测）；
+// MusicFree 版本提取单点在 Core `mf_script`（Option 形态，此处按需回 ""）。
+pub use xianyu_core::plugins::format_rules::{
+    built_in_format_rules, detect_format, detect_format_with, merge_format_rules,
+    parse_script_header, FormatRules, BAKA_V2_MARKER,
+};
+#[cfg(test)]
+use xianyu_core::plugins::format_rules::rule_item_matches;
+
+pub fn extract_musicfree_version(script: &str) -> String {
+    xianyu_core::mf_script::extract_musicfree_version(script).unwrap_or_default()
+}
+
+// ===================== 订阅清单解析缓存（对齐 netdisk.rs 模式） =====================
+
 /// 订阅清单成功缓存 TTL（8 分钟）
 const SUB_CACHE_TTL_SECS: i64 = 480;
 /// 订阅抓取失败负缓存（60 秒）
@@ -31,205 +47,6 @@ const SAMPLE_BYTES: usize = 4096;
 const SAMPLE_BYTES_EXTENDED: usize = 32768;
 /// 采样硬上限（源站不支持 Range 时会全量下载，防止把超大文件读进内存）
 const SAMPLE_BYTES_HARD_MAX: usize = 2 * 1024 * 1024;
-/// Baka V2 首行标记
-pub const BAKA_V2_MARKER: &str = "// @baka-provider 2";
-
-// ===================== 格式判定 =====================
-
-fn re(pattern: &'static str) -> Option<Regex> {
-    static CACHE: OnceLock<Mutex<HashMap<&'static str, Regex>>> = OnceLock::new();
-    let guard = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut map = guard.lock().ok()?;
-    // Regex 内部为 Arc 共享，clone 开销可忽略
-    Some(map.entry(pattern).or_insert_with(|| Regex::new(pattern).expect("内置正则编译失败")).clone())
-}
-
-fn re_is(pattern: &'static str, text: &str) -> bool {
-    re(pattern).map(|r| r.is_match(text)).unwrap_or(false)
-}
-
-/// 单条规则：pattern 命中，且 require（可选）也命中才算有效
-fn rule_item_matches(item: &Value, s: &str) -> bool {
-    let pattern = item.get("pattern").and_then(Value::as_str).unwrap_or("");
-    if pattern.is_empty() {
-        return false;
-    }
-    let Ok(rx) = Regex::new(pattern) else { return false };
-    if !rx.is_match(s) {
-        return false;
-    }
-    if let Some(req) = item.get("require").and_then(Value::as_str).filter(|r| !r.is_empty()) {
-        match Regex::new(req) {
-            Ok(rx2) => return rx2.is_match(s),
-            Err(_) => return false,
-        }
-    }
-    true
-}
-
-/// 规则数组：任一条目命中即视为命中
-fn rule_set_matches(rules: &Value, s: &str) -> bool {
-    rules.as_array().map(|arr| arr.iter().any(|it| rule_item_matches(it, s))).unwrap_or(false)
-}
-
-/// MusicFree 特征（内置默认）：module.exports 赋值 / exports.default / platform+search 同现
-fn musicfree_pattern_rules() -> Value {
-    json!([
-        { "pattern": "\\bmodule\\.exports\\s*[.=]", "desc": "module.exports 赋值" },
-        { "pattern": "\\bexports\\s*\\.\\s*default\\s*=", "desc": "exports.default 赋值" },
-        { "pattern": "\\bplatform\\s*[=:]\\s*['\"]", "desc": "platform 属性（需与 search 特征同现）", "require": "\\bsearch\\s*[=:]\\s*function|\\.search\\s*=\\s*(async\\s+)?\\(" },
-    ])
-}
-
-/// lx 判定排除特征（内置默认）：与 MusicFree 特征一致，命中时不判定为 lx
-fn musicfree_exclude_pattern_rules() -> Value {
-    musicfree_pattern_rules()
-}
-
-/// anime 规范特征（内置默认）：声明 "animemusic/1" 协议版本
-fn anime_pattern_rules() -> Value {
-    json!([
-        { "pattern": "[\"']animemusic/1[\"']", "desc": "animemusic/1 协议声明" },
-    ])
-}
-
-/// 格式判定规则集：内置默认 + site_configs `plugin_format_rules` 覆盖合并
-/// （覆盖项按键整体替换同名默认数组）
-#[derive(Clone, Debug)]
-pub struct FormatRules {
-    lx: Value,
-    musicfree: Value,
-    musicfree_exclude: Value,
-    anime: Value,
-}
-
-fn built_in_format_rules() -> FormatRules {
-    FormatRules {
-        lx: lx_pattern_rules(),
-        musicfree: musicfree_pattern_rules(),
-        musicfree_exclude: musicfree_exclude_pattern_rules(),
-        anime: anime_pattern_rules(),
-    }
-}
-
-/// 合并覆盖：override 里出现的数组键整体替换内置默认
-pub fn merge_format_rules(override_cfg: &Value) -> FormatRules {
-    let mut rules = built_in_format_rules();
-    let take = |rules: &mut Value, key: &str| {
-        if let Some(v) = override_cfg.get(key).filter(|v| v.is_array()) {
-            *rules = v.clone();
-        }
-    };
-    take(&mut rules.lx, "lxPatterns");
-    take(&mut rules.musicfree, "musicfreePatterns");
-    take(&mut rules.musicfree_exclude, "musicfreeExcludePatterns");
-    take(&mut rules.anime, "animePatterns");
-    rules
-}
-
-impl FormatRules {
-    fn is_musicfree(&self, s: &str) -> bool {
-        rule_set_matches(&self.musicfree, s)
-    }
-    fn is_anime(&self, s: &str) -> bool {
-        rule_set_matches(&self.anime, s)
-    }
-    fn is_lx(&self, s: &str) -> bool {
-        // 先按排除特征剔除 MusicFree，再按 lx 规则依次匹配
-        if rule_set_matches(&self.musicfree_exclude, s) {
-            return false;
-        }
-        rule_set_matches(&self.lx, s)
-    }
-}
-
-/// Baka V2：剥 BOM/\r 后首行精确等于 `// @baka-provider 2`
-pub fn is_baka_v2_script(script: &str) -> bool {
-    let body = script.strip_prefix('\u{feff}').unwrap_or(script);
-    let first = body.split('\n').next().unwrap_or("");
-    first.replace('\r', "") == BAKA_V2_MARKER
-}
-
-/// lx 判定（内置规则；对齐 lxPluginEngineBase.ts:167-195 / plugin_engine.dart:87-113）
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn is_lx_script(script: &str) -> bool {
-    built_in_format_rules().is_lx(script.trim())
-}
-
-/// 格式判定：baka_v2 / lx / musicfree / anime / unknown（内置规则）
-pub fn detect_format(script: &str) -> &'static str {
-    detect_format_with(script, &built_in_format_rules())
-}
-
-/// 格式判定（内置 + site_configs 覆盖合并后的规则）
-pub fn detect_format_with(script: &str, rules: &FormatRules) -> &'static str {
-    if is_baka_v2_script(script) {
-        return "baka_v2";
-    }
-    let s = script.trim();
-    if rules.is_lx(s) {
-        return "lx";
-    }
-    if rules.is_musicfree(s) {
-        return "musicfree";
-    }
-    if rules.is_anime(s) {
-        return "anime";
-    }
-    "unknown"
-}
-
-/// 按字符截断（中文等多字节安全）
-fn trunc(s: &str, max: usize) -> String {
-    s.chars().take(max).collect()
-}
-
-/// 解析脚本头首个块注释内的 @name/@version/@author
-/// （对齐 parseLxScriptInfo：^\s?\*\s?@(\w+)\s(.+)$，MusicFree 头同构）
-pub fn parse_script_header(script: &str) -> (String, String, String) {
-    static RX_HEADER: OnceLock<Regex> = OnceLock::new();
-    static RX_LINE: OnceLock<Regex> = OnceLock::new();
-    let rx_header = RX_HEADER.get_or_init(|| Regex::new(r"/\*[\s\S]+?\*/").expect("x"));
-    let rx_line = RX_LINE.get_or_init(|| Regex::new(r"^\s?\*\s?@(\w+)\s(.+)$").expect("x"));
-    let Some(header) = rx_header.find(script).map(|m| m.as_str()) else {
-        return (String::new(), String::new(), String::new());
-    };
-    let mut name = String::new();
-    let mut version = String::new();
-    let mut author = String::new();
-    for line in header.lines() {
-        let Some(m) = rx_line.captures(line) else { continue };
-        let key = m.get(1).map(|x| x.as_str()).unwrap_or("");
-        let val = m.get(2).map(|x| x.as_str().trim().to_string()).unwrap_or_default();
-        match key {
-            "name" if name.is_empty() => name = trunc(&val, 24),
-            "version" if version.is_empty() => version = trunc(&val, 36),
-            "author" if author.is_empty() => author = trunc(&val, 56),
-            _ => {}
-        }
-    }
-    (name, version, author)
-}
-
-/// MusicFree 插件版本提取（对齐 plugin_updates.dart:75-86 _extractMusicFreeVersion）：
-/// 版本写在 module.exports 对象属性里，优先 `[{,] version : '...'` 取最后一个；
-/// 兼容单/双引号与模板串；无对象属性形态时退回 `version = '...'` 首个匹配
-pub fn extract_musicfree_version(script: &str) -> String {
-    static RX_PROP: OnceLock<Regex> = OnceLock::new();
-    static RX_ANY: OnceLock<Regex> = OnceLock::new();
-    let rx_prop = RX_PROP.get_or_init(|| Regex::new(r#"[{,]\s*version\s*:\s*['"`]([^'"`\n]+)['"`]"#).expect("x"));
-    if let Some(m) = rx_prop.captures_iter(script).last() {
-        return m.get(1).map(|x| x.as_str().trim().to_string()).unwrap_or_default();
-    }
-    let rx_any = RX_ANY.get_or_init(|| Regex::new(r#"\bversion\s*[=:]\s*['"`]([^'"`\n]+)['"`]"#).expect("x"));
-    rx_any.captures(script)
-        .and_then(|m| m.get(1))
-        .map(|x| x.as_str().trim().to_string())
-        .unwrap_or_default()
-}
-
-// ===================== 订阅清单解析缓存（对齐 netdisk.rs 模式） =====================
-
 type SubCacheVal = Result<Vec<Value>, String>;
 type SubCacheMap = HashMap<String, (i64, SubCacheVal)>;
 
@@ -290,7 +107,9 @@ fn valid_http_url(url: &str) -> bool {
 
 /// bakav2 订阅端点：URL 含 /bakav2? 或以 /bakav2 结尾
 pub fn is_bakav2_sub_url(url: &str) -> bool {
-    re_is(r"/bakav2(\?|$)", url.trim())
+    Regex::new(r"/bakav2(\?|$)")
+        .map(|r| r.is_match(url.trim()))
+        .unwrap_or(false)
 }
 
 /// bakav2 拼包地址：`<订阅URL>&p=<平台>`（订阅端点自带查询串）
@@ -651,21 +470,6 @@ pub async fn plugin_update_check(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> R
 }
 
 // ===================== action: plugin_format_rules =====================
-
-/// lx 判定规则（对齐 lxPluginEngineBase.ts:167-195，顺序即优先级）
-fn lx_pattern_rules() -> Value {
-    json!([
-        { "pattern": "\\blx\\s*\\.\\s*(on|send)\\s*\\(", "desc": "lx.on/lx.send 事件监听调用" },
-        { "pattern": "EVENT_NAMES\\s*\\.\\s*request", "desc": "lx 请求事件名常量" },
-        { "pattern": "globalThis\\s*\\[\\s*['\"]lx['\"]\\s*\\]", "desc": "globalThis 下标方式挂载 lx" },
-        { "pattern": "globalThis\\s*\\.\\s*lx\\b", "desc": "globalThis 属性方式挂载 lx" },
-        { "pattern": "globalThis", "desc": "globalThis 与 EVENT_NAMES 同现（需配合下一条件）", "require": "\\bEVENT_NAMES\\b" },
-        { "pattern": "SERVER_SCRIPT_CONFIG", "desc": "重度混淆插件内置模板常量" },
-        { "pattern": "\\\\u0053\\\\u0043\\\\u0052\\\\u0049\\\\u0050\\\\u0054\\\\u005f\\\\u004d\\\\u0044\\\\u0035", "desc": "unicode 转义的 SCRIPT_MD5 变体" },
-        { "pattern": "\\\\u006c\\\\u0078", "desc": "unicode 转义的 lx（需与 unicode 转义的 globalThis 同现）", "require": "\\\\u0067\\\\u006c\\\\u006f\\\\u0062\\\\u0061\\\\u006c\\\\u0054\\\\u0068\\\\u0069\\\\u0073" },
-        { "pattern": "SCRIPT_MD5|MUSIC_QUALITY\\s*=", "desc": "VM 加壳插件头部明文模板常量（ikun 等加密音源）" },
-    ])
-}
 
 /// 音质不支持识别规则（单点取 Core plugins::error_patterns 常量，三端一致式）
 fn quality_unsupported_rules() -> Value {
