@@ -209,13 +209,38 @@
               </label>
               <label class="field">
                 <span>下载渠道</span>
-                <button type="button" class="channel-card" @click="openDesktopChannelModal">
+                <button type="button" class="channel-card" @click="desktopUploading ? abortDesktopUpload() : openDesktopChannelModal()">
                   <div>
                     <strong>{{ desktopChannelLabel }}</strong>
                     <p>{{ desktopChannelDesc }}</p>
+                    <div v-if="desktopUploading" class="upload-progress">
+                      <div class="progress-bar-track">
+                        <div class="progress-bar-fill" :style="{ width: desktopUploadProgress + '%' }"></div>
+                      </div>
+                      <span class="progress-text">{{ desktopUploadProgress }}%</span>
+                    </div>
+                    <p v-if="desktopUploadError" class="upload-error">{{ desktopUploadError }}</p>
                   </div>
-                  <span>选择</span>
+                  <span v-if="desktopUploading" class="upload-cancel-btn">取消</span>
+                  <span v-else>选择</span>
                 </button>
+              </label>
+              <label class="field">
+                <span>商店分发</span>
+                <button v-if="desktopDraftPlatform === 'desktop'" type="button" class="channel-card" @click="openStoreModal">
+                  <div>
+                    <strong>{{ storeCardLabel }}</strong>
+                    <p>{{ storeCardDesc }}</p>
+                  </div>
+                  <span>设置</span>
+                </button>
+                <button v-else type="button" class="channel-card channel-card-locked" disabled>
+                  <div>
+                    <strong>预留</strong>
+                    <p>该平台商店渠道暂未开放</p>
+                  </div>
+                </button>
+                <p class="field-hint">可选。配置后官网下载页会展示「从微软商店获取」入口，应用内更新不受影响。</p>
               </label>
               <label class="field">
                 <span>更新内容</span>
@@ -285,6 +310,41 @@
       </div>
     </Transition>
 
+    <!-- 商店分发设置弹窗 -->
+    <Transition name="modal" @before-leave="removeBackdropBlur">
+      <div v-if="storeModalVisible" class="modal-backdrop">
+        <div class="modal-dialog">
+          <div class="modal-head">
+            <h3>商店分发设置</h3>
+            <button class="modal-close" @click="storeModalVisible = false">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </div>
+          <div class="modal-body">
+            <div class="channel-options">
+              <button type="button" class="channel-option" :class="{ active: !storeDraftEnabled }" @click="storeDraftEnabled = false">
+                <strong>不设置</strong>
+                <span>官网下载页不展示商店入口。</span>
+              </button>
+              <button type="button" class="channel-option" :class="{ active: storeDraftEnabled }" @click="storeDraftEnabled = true">
+                <strong>微软商店</strong>
+                <span>展示「从微软商店获取」入口，跳转商店详情页。</span>
+              </button>
+            </div>
+            <div v-if="storeDraftEnabled" class="field">
+              <span class="required">商店页链接</span>
+              <input v-model="storeDraftUrl" type="text" placeholder="https://apps.microsoft.com/detail/XXXXXXXX" />
+            </div>
+            <p class="field-hint">商店页链接在微软商店认证通过后从 Partner Center 获取（apps.microsoft.com 开头）。商店版安装包的更新由微软商店负责，应用内更新链路不受影响。</p>
+          </div>
+          <div class="modal-foot">
+            <button class="modal-btn cancel" @click="storeModalVisible = false">取消</button>
+            <button class="modal-btn save" @click="confirmStore">确定</button>
+          </div>
+        </div>
+      </div>
+    </Transition>
+
     <!-- 内测名单弹窗 -->
     <Transition name="modal" @before-leave="removeBackdropBlur">
       <div v-if="betaModalVisible" class="modal-backdrop beta-backdrop">
@@ -296,22 +356,42 @@
             </button>
           </div>
           <div class="modal-body">
-            <p class="field-hint">名单内的设备ID可收到「测试版」渠道的更新下发；正式版与官网下载对所有用户不变。点击设备可查看关联帐号与设备信息。</p>
+            <div class="beta-lock-row">
+              <div class="beta-lock-info">
+                <span class="beta-lock-label">内测锁</span>
+                <span class="beta-lock-desc">{{ betaLockEnabled ? '已开启：beta 版客户端启动时校验内测名单资格，名单外设备无法使用' : '已关闭：所有 beta 版客户端正常启动，不校验资格（不影响测试版更新的定向下发）' }}</span>
+              </div>
+              <label class="ver-toggle" :title="betaLockEnabled ? '点击关闭内测锁' : '点击开启内测锁'">
+                <input type="checkbox" :checked="betaLockEnabled" :disabled="betaLockSaving" @change="toggleBetaLock" />
+                <span class="ver-toggle-slider"></span>
+              </label>
+            </div>
+            <div class="beta-lock-row">
+              <div class="beta-lock-info">
+                <span class="beta-lock-label">每账号可登录设备数</span>
+                <span class="beta-lock-desc">同一账号同时活跃的设备数上限（默认 1 台），超出无法通过内测锁</span>
+              </div>
+              <input v-model.number="betaMaxDevices" type="number" min="1" max="10" class="beta-max-input" :disabled="betaMaxSaving" @keyup.enter="saveBetaMaxDevices" />
+              <button class="mobile-btn" :disabled="betaMaxSaving" @click="saveBetaMaxDevices">{{ betaMaxSaving ? '保存中...' : '保存' }}</button>
+            </div>
+            <p class="field-hint">名单内的设备ID可收到「测试版」渠道的更新下发；正式版与官网下载对所有用户不变。点击设备可查看关联帐号与设备信息。账号条目（账号ID）按登录态校验资格，不绑定单一设备。</p>
             <div class="beta-add-row">
               <input v-model="betaDeviceIdDraft" type="text" placeholder="输入设备ID" />
-              <input v-model="betaNoteDraft" type="text" placeholder="备注（可选）" class="beta-note-input" />
+              <input v-model="betaCiyuanxiDraft" type="text" placeholder="或输入账号ID（可选）" class="beta-note-input" />
             </div>
-            <button class="mobile-btn primary beta-add-btn" :disabled="betaSaving" @click="addBetaTester">{{ betaSaving ? '添加中...' : '+ 添加设备' }}</button>
+            <input v-model="betaNoteDraft" type="text" placeholder="备注（可选）" class="beta-note-solo" />
+            <button class="mobile-btn primary beta-add-btn" :disabled="betaSaving" @click="addBetaTester">{{ betaSaving ? '添加中...' : '+ 添加' }}</button>
             <div v-if="betaLoading" class="ver-empty">加载中...</div>
             <div v-else-if="betaList.length === 0" class="ver-desktop-empty"><p>暂无内测设备</p></div>
             <div v-else class="beta-list">
               <div v-for="t in betaList" :key="t.id" class="beta-item clickable" @click="openBetaDetail(t)">
                 <div class="beta-item-main">
+                  <span v-if="t.ciyuanxi_id" class="beta-item-note" :title="`内测账号 ${t.ciyuanxi_id}`">账号 {{ t.ciyuanxi_id }}</span>
                   <template v-if="t.note">
                     <span class="beta-item-note" :title="t.note">{{ t.note }}</span>
-                    <span class="beta-device-id beta-device-id-sub" :title="t.device_id">{{ t.device_id }}</span>
+                    <span class="beta-device-id beta-device-id-sub" :title="t.device_id">{{ t.device_id || '（账号条目，跟随登录态）' }}</span>
                   </template>
-                  <span v-else class="beta-device-id" :title="t.device_id">{{ t.device_id }}</span>
+                  <span v-else class="beta-device-id" :title="t.device_id">{{ t.device_id || '（账号条目，跟随登录态）' }}</span>
                 </div>
                 <div class="beta-item-actions">
                   <button class="ver-icon-btn" title="查看详情" @click.stop="openBetaDetail(t)">
@@ -416,6 +496,8 @@ import { fmtDateTime } from '@/utils/time'
 import { formatOsVersion } from '@/utils/osVersion'
 import { detectPackageMeta, detectPackageVersion, packageMetaLabel, PACKAGE_ALLOWED_EXT } from '@/utils/packageDetect'
 import { formatFileSize, readFileAsBase64 } from '@/utils/format'
+import { deleteDesktopVersion, saveDesktopVersion, uploadPackage } from '@/api/version'
+import type { ApiResponse } from '@/api/client'
 import {
   ARCH_META,
   PLATFORMS,
@@ -480,7 +562,7 @@ async function loadDesktop() {
 
 const desktopModalVisible = ref(false)
 const batchModalVisible = ref(false)
-const desktopDraft = ref({ version: '', updateContent: '', downloadUrl: '', downloadPwd: '' })
+const desktopDraft = ref({ version: '', updateContent: '', downloadUrl: '', downloadPwd: '', storeUrl: '' })
 const desktopDraftEnabled = ref(false)
 const desktopDraftPlatform = ref<PlatformKey>('desktop')
 const desktopDraftSystem = ref<string>('windows')
@@ -499,6 +581,71 @@ const desktopFileInputRef = ref<HTMLInputElement | null>(null)
 const desktopPackageFile = ref<File | null>(null)
 const desktopPackageDraft = ref({ fileName: '', fileSize: 0, fileBase64: '' })
 
+// ===== 安装包后台上传（与桌面版 useVersionChannel 同链路）：渠道弹窗确认后立即上传，保存配置前等待完成 =====
+const desktopUploading = ref(false)
+const desktopUploadProgress = ref(0)
+const desktopUploadError = ref('')
+let uploadSeq = 0
+let uploadHandle: { abort: () => void } | null = null
+let uploadTask: Promise<ApiResponse> | null = null
+
+function startDesktopUpload(file: File) {
+  const seq = ++uploadSeq
+  uploadHandle?.abort()
+  uploadHandle = null
+  uploadTask = null
+  desktopUploading.value = true
+  desktopUploadProgress.value = 0
+  desktopUploadError.value = ''
+  const task = (async (): Promise<ApiResponse> => {
+    let fileData = ''
+    try {
+      fileData = await readFileAsBase64(file)
+    } catch {
+      if (seq !== uploadSeq) return { code: 499, msg: '上传已取消', data: null }
+      desktopUploading.value = false
+      desktopUploadError.value = '安装包读取失败'
+      return { code: 500, msg: '安装包读取失败', data: null }
+    }
+    if (seq !== uploadSeq) return { code: 499, msg: '上传已取消', data: null }
+    const handle = uploadPackage({ file_name: file.name, file_data: fileData }, (p) => {
+      if (seq === uploadSeq) desktopUploadProgress.value = p
+    })
+    uploadHandle = handle
+    const res = await handle.promise
+    if (seq !== uploadSeq) return res
+    desktopUploading.value = false
+    if (res.code === 200 && res.data?.download_url) {
+      desktopUploadProgress.value = 100
+      desktopDraft.value.downloadUrl = res.data.download_url
+      showToast('安装包上传完成', 'success')
+    } else if (res.code !== 499) {
+      desktopUploadError.value = res.msg || '安装包上传失败'
+    }
+    return res
+  })()
+  uploadTask = task
+}
+
+function abortDesktopUpload() {
+  uploadSeq++
+  uploadHandle?.abort()
+  uploadHandle = null
+  uploadTask = null
+  desktopUploading.value = false
+  desktopUploadProgress.value = 0
+  desktopUploadError.value = ''
+}
+
+// 保存配置前调用：上传中则等待完成；失败返回 false
+async function waitDesktopUpload(): Promise<boolean> {
+  if (uploadTask) {
+    const res = await uploadTask
+    return res.code === 200
+  }
+  return !desktopUploadError.value
+}
+
 const desktopChannelLabel = computed(() => {
   if (desktopPackageFile.value?.name) return '上传安装包'
   const url = desktopDraft.value.downloadUrl
@@ -507,11 +654,42 @@ const desktopChannelLabel = computed(() => {
 })
 
 const desktopChannelDesc = computed(() => {
-  if (desktopPackageFile.value?.name) return `已选择：${desktopPackageFile.value.name}（${formatFileSize(desktopPackageFile.value.size)}）`
+  if (desktopPackageFile.value?.name) {
+    if (desktopUploading.value) return '正在上传安装包…'
+    return `已选择：${desktopPackageFile.value.name}（${formatFileSize(desktopPackageFile.value.size)}）`
+  }
   const url = desktopDraft.value.downloadUrl
   if (url) return url
   return desktopDraftEnabled.value ? '启用更新时需要选择下载链接或上传安装包' : '点击选择下载链接或上传安装包'
 })
+
+// ===== 商店分发（与桌面版同链路） =====
+const storeModalVisible = ref(false)
+const storeDraftEnabled = ref(false)
+const storeDraftUrl = ref('')
+
+const storeCardLabel = computed(() => (desktopDraft.value.storeUrl ? '微软商店' : '未设置'))
+const storeCardDesc = computed(() => desktopDraft.value.storeUrl || '点击设置商店分发渠道')
+
+function openStoreModal() {
+  storeDraftEnabled.value = !!desktopDraft.value.storeUrl
+  storeDraftUrl.value = desktopDraft.value.storeUrl
+  storeModalVisible.value = true
+}
+
+function confirmStore() {
+  const url = storeDraftUrl.value.trim()
+  if (storeDraftEnabled.value && !url) {
+    showToast('请填写商店页链接')
+    return
+  }
+  if (storeDraftEnabled.value && !url.startsWith('https://')) {
+    showToast('商店页链接必须以 https:// 开头')
+    return
+  }
+  desktopDraft.value.storeUrl = storeDraftEnabled.value ? url : ''
+  storeModalVisible.value = false
+}
 
 const composedVersion = computed(() => {
   if (desktopDraftChannel.value !== 'beta') return desktopDraft.value.version.trim()
@@ -538,6 +716,7 @@ function openDesktopModal(item?: any) {
       updateContent: item.updateContent || '',
       downloadUrl: item.downloadUrl || '',
       downloadPwd: item.downloadPwd || '',
+      storeUrl: item.storeUrl || '',
     }
     desktopDraftBetaNum.value = isBeta ? version.slice(betaIdx + '-beta-'.length) : ''
     desktopDraftEnabled.value = !!item.enabled
@@ -549,12 +728,13 @@ function openDesktopModal(item?: any) {
     desktopDraftArch.value = defaultArch(desktopDraftPlatform.value)
     desktopDraftPkg.value = ''
     desktopDraftChannel.value = 'stable'
-    desktopDraft.value = { version: '', updateContent: '', downloadUrl: '', downloadPwd: '' }
+    desktopDraft.value = { version: '', updateContent: '', downloadUrl: '', downloadPwd: '', storeUrl: '' }
     desktopDraftBetaNum.value = ''
     desktopDraftEnabled.value = false
   }
   desktopPackageFile.value = null
   desktopPackageDraft.value = { fileName: '', fileSize: 0, fileBase64: '' }
+  abortDesktopUpload()
   desktopModalVisible.value = true
 }
 
@@ -596,12 +776,16 @@ async function saveDesktop() {
     return
   }
   desktopSaving.value = true
-  let fileData = ''
+  // 安装包在渠道弹窗确认时已后台上传；若仍在传输则等它完成，失败则中止保存
   if (desktopPackageFile.value) {
-    try { fileData = await readFileAsBase64(desktopPackageFile.value) }
-    catch { desktopSaving.value = false; showToast('安装包读取失败'); return }
+    const uploadOk = await waitDesktopUpload()
+    if (!uploadOk) {
+      desktopSaving.value = false
+      showToast(desktopUploadError.value || '安装包上传失败，请重新选择')
+      return
+    }
   }
-  const res = await adminApi('save_desktop_version', {
+  const res = await saveDesktopVersion({
     platform: desktopDraftPlatform.value,
     system: desktopDraftSystem.value,
     arch: desktopDraftArch.value,
@@ -613,12 +797,13 @@ async function saveDesktop() {
     download_pwd: desktopDraft.value.downloadPwd?.trim() || '',
     update_content: desktopDraft.value.updateContent?.trim() || '',
     enabled: desktopDraftEnabled.value ? 1 : 0,
-    file_name: desktopPackageFile.value?.name || '',
-    file_data: fileData,
+    store_url: desktopDraft.value.storeUrl,
+    file_name: '',
+    file_data: '',
   })
   desktopSaving.value = false
   if (res.code === 200) {
-    showToast('保存成功', 'success')
+    showToast(desktopEditingVersion.value ? '修改成功' : '保存成功', 'success')
     desktopModalVisible.value = false
     loadDesktop()
   } else {
@@ -628,7 +813,7 @@ async function saveDesktop() {
 
 async function toggleDesktop(e: Event, item: any) {
   const enabled = (e.target as HTMLInputElement).checked
-  const res = await adminApi('save_desktop_version', {
+  const res = await saveDesktopVersion({
     platform: platformOf(item),
     system: systemOf(item),
     arch: archOf(item),
@@ -639,6 +824,7 @@ async function toggleDesktop(e: Event, item: any) {
     download_pwd: item.downloadPwd || '',
     update_content: item.updateContent || '',
     enabled: enabled ? 1 : 0,
+    store_url: item.storeUrl || '',
     file_name: '',
     file_data: '',
   })
@@ -653,7 +839,7 @@ async function toggleDesktop(e: Event, item: any) {
 async function deleteDesktop(item: any) {
   const ok = await mobileConfirm(`确认删除${platformLabelOf(item)}${systemLabelOf(item)} v${item.version} 的更新配置？`, { title: '删除配置', confirmText: '确认删除', danger: true })
   if (!ok) return
-  const res = await adminApi('delete_desktop_version', { platform: platformOf(item), system: systemOf(item), arch: archOf(item), pkg: typeof item?.pkg === 'string' ? item.pkg : '', version: item.version })
+  const res = await deleteDesktopVersion({ platform: platformOf(item), system: systemOf(item), arch: archOf(item), pkg: typeof item?.pkg === 'string' ? item.pkg : '', version: item.version })
   if (res.code === 200) { showToast('删除成功', 'success'); loadDesktop() }
   else showToast(res.msg || '删除失败')
 }
@@ -674,6 +860,7 @@ function confirmDesktopChannel() {
   if (desktopChannelMode.value === 'link') {
     const url = desktopChannelLinkDraft.value.trim()
     if (!url) { showToast('请输入下载链接'); return }
+    abortDesktopUpload()
     desktopDraft.value.downloadUrl = url
     desktopDraft.value.downloadPwd = desktopChannelPwdDraft.value.trim()
     desktopPackageFile.value = null
@@ -681,10 +868,13 @@ function confirmDesktopChannel() {
     if (desktopFileInputRef.value) desktopFileInputRef.value.value = ''
   } else {
     if (!desktopPackageDraft.value.fileName) { showToast('请选择安装包'); return }
-    desktopPackageFile.value = desktopPackageDraft.value as any
     desktopDraft.value.downloadUrl = ''
     desktopDraft.value.downloadPwd = ''
     desktopChannelLinkDraft.value = ''
+    if (desktopPackageFile.value) {
+      // 确认即后台上传：不阻塞弹窗，保存配置前会自动等待上传完成
+      startDesktopUpload(desktopPackageFile.value)
+    }
   }
   desktopChannelModalVisible.value = false
 }
@@ -741,21 +931,60 @@ function applyDetectedMeta(fileName: string) {
 
 function triggerDesktopFileInput() { desktopFileInputRef.value?.click() }
 
-// ===== 内测名单 =====
+// ===== 内测名单（内测锁 / 每账号设备上限 / 账号条目，与桌面版同链路） =====
 const betaModalVisible = ref(false)
 const betaList = ref<any[]>([])
 const betaLoading = ref(false)
 const betaSaving = ref(false)
 const betaDeviceIdDraft = ref('')
+const betaCiyuanxiDraft = ref('')
 const betaNoteDraft = ref('')
+const betaLockEnabled = ref(true)
+const betaLockSaving = ref(false)
+const betaMaxDevices = ref(1)
+const betaMaxSaving = ref(false)
 
 async function loadBeta() {
   betaLoading.value = true
   const res = await adminApi<any>('list_beta_testers')
   if (res.code === 200 && res.data) {
     betaList.value = Array.isArray(res.data.list) ? res.data.list : []
+    if (typeof res.data.enabled === 'boolean') betaLockEnabled.value = res.data.enabled
+    if (typeof res.data.max_devices === 'number') betaMaxDevices.value = res.data.max_devices
   }
   betaLoading.value = false
+}
+
+async function toggleBetaLock(event: Event) {
+  const enabled = (event.target as HTMLInputElement).checked
+  betaLockSaving.value = true
+  const res = await adminApi('set_beta_lock_enabled', { enabled, max_devices: betaMaxDevices.value })
+  betaLockSaving.value = false
+  if (res.code === 200) {
+    betaLockEnabled.value = enabled
+    showToast(enabled ? '内测锁已开启' : '内测锁已关闭', 'success')
+  } else {
+    // 失败时回滚开关状态
+    betaLockEnabled.value = !enabled
+    showToast(res.msg || '设置失败')
+  }
+}
+
+async function saveBetaMaxDevices() {
+  const n = Math.floor(Number(betaMaxDevices.value))
+  if (!Number.isFinite(n) || n < 1 || n > 10) {
+    showToast('设备数需为 1-10 的整数')
+    return
+  }
+  betaMaxSaving.value = true
+  const res = await adminApi('set_beta_lock_enabled', { enabled: betaLockEnabled.value, max_devices: n })
+  betaMaxSaving.value = false
+  if (res.code === 200) {
+    betaMaxDevices.value = n
+    showToast(`每账号设备上限已设为 ${n} 台`, 'success')
+  } else {
+    showToast(res.msg || '设置失败')
+  }
 }
 
 function openBetaModal() {
@@ -765,13 +994,18 @@ function openBetaModal() {
 
 async function addBetaTester() {
   const deviceId = betaDeviceIdDraft.value.trim()
-  if (!deviceId) { showToast('请输入设备ID'); return }
+  const ciyuanxiId = betaCiyuanxiDraft.value.trim()
+  if (!deviceId && !ciyuanxiId) {
+    showToast('请输入设备ID或账号ID')
+    return
+  }
   betaSaving.value = true
-  const res = await adminApi('add_beta_tester', { device_id: deviceId, note: betaNoteDraft.value.trim() })
+  const res = await adminApi('add_beta_tester', { device_id: deviceId, ciyuanxi_id: ciyuanxiId, note: betaNoteDraft.value.trim() })
   betaSaving.value = false
   if (res.code === 200) {
     showToast('已添加到内测名单', 'success')
     betaDeviceIdDraft.value = ''
+    betaCiyuanxiDraft.value = ''
     betaNoteDraft.value = ''
     loadBeta()
   } else {
@@ -780,9 +1014,13 @@ async function addBetaTester() {
 }
 
 async function removeBetaTester(t: any) {
-  const ok = await mobileConfirm(`确认将设备 ${t.device_id} 移出内测名单？`, { title: '移除内测设备', confirmText: '确认移除', danger: true })
+  const isAccount = !t.device_id && t.ciyuanxi_id
+  const ok = await mobileConfirm(
+    isAccount ? `确认将账号 ${t.ciyuanxi_id} 移出内测名单？` : `确认将设备 ${t.device_id} 移出内测名单？`,
+    { title: '移除内测资格', confirmText: '确认移除', danger: true }
+  )
   if (!ok) return
-  const res = await adminApi('delete_beta_tester', { device_id: t.device_id })
+  const res = await adminApi('delete_beta_tester', { device_id: t.device_id || '', ciyuanxi_id: t.ciyuanxi_id || '' })
   if (res.code === 200) { showToast('已移除', 'success'); loadBeta() }
   else showToast(res.msg || '移除失败')
 }
@@ -1245,10 +1483,22 @@ onMounted(() => {
 .file-hidden { display: none; }
 .file-info { font-size: 11px; color: var(--text-muted); }
 
-.upload-progress { display: flex; align-items: center; gap: 8px; }
+.upload-progress { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 .progress-bar-track { flex: 1; height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; }
 .progress-bar-fill { height: 100%; background: var(--accent); transition: width 0.3s; }
 .progress-text { font-size: 11px; color: var(--text-muted); min-width: 36px; text-align: right; }
+.upload-error { margin: 4px 0 0; font-size: 11px; color: #ef4444; }
+.upload-cancel-btn { flex-shrink: 0; font-size: 12px; color: #ef4444; font-weight: 700; }
+.channel-card-locked { opacity: 0.6; cursor: not-allowed; }
+
+/* ===== 内测锁 / 每账号设备上限 ===== */
+.beta-lock-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--control-bg); }
+.beta-lock-info { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.beta-lock-label { font-size: 13px; font-weight: 800; color: var(--text); }
+.beta-lock-desc { font-size: 11px; color: var(--text-muted); line-height: 1.5; }
+.beta-max-input { width: 64px; flex-shrink: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--card-solid); color: var(--text); font-size: 13px; outline: none; }
+.beta-note-solo { width: 100%; box-sizing: border-box; border: 1px solid var(--border); border-radius: 12px; padding: 11px 12px; font-size: 13px; outline: none; background: var(--control-bg); color: var(--text); }
+.beta-note-solo:focus { border-color: var(--accent); }
 
 .modal-enter-active, .modal-leave-active { transition: opacity 0.24s cubic-bezier(0.16, 1, 0.3, 1); }
 .modal-enter-from, .modal-leave-to { opacity: 0; }

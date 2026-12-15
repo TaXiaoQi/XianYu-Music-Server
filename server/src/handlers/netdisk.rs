@@ -34,33 +34,10 @@ fn host_of(url: &str) -> String {
     rest.split(['/', '?', '#']).next().unwrap_or("").to_lowercase()
 }
 
-/// 蓝奏云系域名族判定：优先 Core 统一解析（`xianyu_core::cloud::parser`
-/// 11 盘域名族单点，provider_id == "lanzou"），再兜底官方换域漂移域
-/// （lanosu 系）——Core 域名族尚未覆盖、Server 既有判定保留。
-pub fn is_lanzou_url(url: &str) -> bool {
-    if xianyu_core::cloud::parser::parse_share_url(url)
-        .map(|i| i.provider_id == "lanzou")
-        .unwrap_or(false)
-    {
-        return true;
-    }
-    let host = host_of(url);
-    !host.is_empty() && host.split('.').any(|p| p.contains("lanosu"))
-}
-
-/// 中国移动云盘分享链接（yun.139.com/shareweb/#/w/i/{id} 或 /share/{id}）：
-/// shareweb 形态走 Core parse_share_url 的 provider_id == "mobile139" 判定；
-/// `/share/{id}` 形态 Core 域名族未覆盖（139 解析仍在用），保留既有判定。
-pub fn is_yun139_share_url(url: &str) -> bool {
-    if xianyu_core::cloud::parser::parse_share_url(url)
-        .map(|i| i.provider_id == "mobile139")
-        .unwrap_or(false)
-    {
-        return true;
-    }
-    let host = host_of(url);
-    host.ends_with("139.com") && (url.contains("/shareweb/") || url.contains("/share/"))
-}
+/// 蓝奏云系 / 移动云盘分享域名族判定单点：直接取 Core
+/// `xianyu_core::cloud::parser`（11 盘域名族 + lanosu 漂移域 +
+/// 139 `/share/{id}` 兜底均已下沉到 Core，含单测）。
+pub use xianyu_core::cloud::parser::{is_lanzou_url, is_yun139_share_url};
 
 fn pct_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len() * 3);

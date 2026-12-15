@@ -195,6 +195,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '登录日志', mobile: true, sensitive: true },
       },
       {
+        path: 'sign-reject-log',
+        name: 'MobileSignRejectLog',
+        component: () => import('@/views/mobile/MobileSignRejectLog.vue'),
+        meta: { title: '签名拦截', mobile: true, sensitive: true },
+      },
+      {
         path: 'device-banned',
         name: 'MobileDeviceBanned',
         component: () => import('@/views/mobile/MobileDeviceBanned.vue'),
