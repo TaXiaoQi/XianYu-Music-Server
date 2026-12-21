@@ -20,6 +20,11 @@ export function completedOf(item: Feedback): Array<{ admin: string; note?: strin
   return parseJsonArray(item.completed_by).filter((c): c is { admin: string; note?: string } => !!c && typeof c.admin === 'string')
 }
 
+// 当前管理员是否已确认完成（协同完成场景用于禁用「完成」按钮）
+export function hasCompletedBy(item: Feedback, adminName: string): boolean {
+  return !!adminName && completedOf(item).some(c => c.admin === adminName)
+}
+
 const statusMap: Record<string, string> = {
   pending: '待处理',
   processing: '处理中',

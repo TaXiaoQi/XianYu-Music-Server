@@ -15,8 +15,18 @@ use tokio::sync::mpsc;
 
 use super::*;
 
+fn clear_server_clients() {
+    if let Ok(mut map) = comm_state().sse_clients.lock() {
+        map.clear();
+    }
+    if let Ok(mut map) = comm_state().ws_server_clients.lock() {
+        map.clear();
+    }
+}
+
 pub async fn comm_server_loop(pool: MySqlPool) {
     let mut running = false;
+    let mut running_port: u16 = 0;
     let mut abort: Option<tokio::task::JoinHandle<()>> = None;
     loop {
         tokio::time::sleep(Duration::from_secs(10)).await;
@@ -27,20 +37,36 @@ pub async fn comm_server_loop(pool: MySqlPool) {
             .unwrap_or(8090);
         let token = read_setting(&pool, "commtool_token").await;
         *comm_state().token.lock().unwrap() = token;
-        if enabled && !running {
+        // 监听任务因绑定失败或异常退出后同步本地状态，下一轮自动重试
+        if running && abort.as_ref().map(|h| h.is_finished()).unwrap_or(true) {
+            running = false;
+            abort = None;
+        }
+        if !enabled {
+            if running {
+                if let Some(h) = abort.take() {
+                    h.abort();
+                    let _ = h.await;
+                }
+                running = false;
+                *comm_state().server_running.lock().unwrap() = false;
+                clear_server_clients();
+            }
+        } else if !running || running_port != port {
+            // 启用且未运行，或运行中端口被修改：先停旧监听并清理旧连接再按新端口启动
+            if let Some(h) = abort.take() {
+                h.abort();
+                let _ = h.await;
+            }
+            clear_server_clients();
             let h = tokio::spawn(async move {
                 run_comm_server(port).await;
             });
             abort = Some(h);
             running = true;
+            running_port = port;
             *comm_state().server_running.lock().unwrap() = true;
             *comm_state().server_port.lock().unwrap() = port;
-        } else if !enabled && running {
-            if let Some(h) = abort.take() {
-                h.abort();
-            }
-            running = false;
-            *comm_state().server_running.lock().unwrap() = false;
         }
     }
 }
@@ -163,18 +189,21 @@ async fn sse_handler(
         },
     );
 
-    let stream = futures_util::stream::unfold((id, rx), |(cid, mut rx)| async move {
-        loop {
-            match rx.recv().await {
-                Some(msg) => {
-                    return Some((Ok::<Event, std::convert::Infallible>(Event::default().data(msg)), (cid, rx)));
-                }
-                None => {
-                    comm_state().sse_clients.lock().unwrap().remove(&cid);
-                    return None;
-                }
+    // 客户端断开时 axum 会直接 drop 响应流，不会走到 rx.recv() == None；
+    // 用 Drop guard 保证无论正常结束还是被 drop 都能从 sse_clients 移除
+    struct SseClientGuard(String);
+    impl Drop for SseClientGuard {
+        fn drop(&mut self) {
+            if let Ok(mut map) = comm_state().sse_clients.lock() {
+                map.remove(&self.0);
             }
         }
+    }
+    let guard = SseClientGuard(id);
+    let stream = futures_util::stream::unfold((rx, guard), |(mut rx, guard)| async move {
+        rx.recv().await.map(|msg| {
+            (Ok::<Event, std::convert::Infallible>(Event::default().data(msg)), (rx, guard))
+        })
     });
     Sse::new(stream).keep_alive(KeepAlive::default()).into_response()
 }

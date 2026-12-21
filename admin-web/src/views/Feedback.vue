@@ -221,21 +221,33 @@
                     <div class="resolve-text"><span class="resolve-label">拒绝原因</span><span>{{ item.reject_reason }}</span></div>
                   </div>
                   <div v-if="item.status === 'resolved' && resolveItemImages(item).length > 0" class="resolve-imgs" @click.stop="openImageViewer(resolveItemImages(item), 0)">
-                    <img v-for="(img, i) in resolveItemImages(item)" :key="i" :src="img" class="resolve-thumb" alt="完成图片" />
+                    <template v-for="(img, i) in resolveItemImages(item)" :key="i">
+                      <video v-if="isVideoUrl(img)" :src="img" class="resolve-thumb" muted preload="metadata" />
+                      <img v-else :src="img" class="resolve-thumb" alt="完成图片" />
+                    </template>
                     <span v-if="resolveItemImages(item).length > 1" class="resolve-count-badge">{{ resolveItemImages(item).length }}</span>
                   </div>
                 </div>
               </div>
-              <!-- 图片缩略图（堆叠，仅显示第一张，点击查看详情） -->
+              <!-- 附件缩略图（堆叠，仅显示第一张，点击查看详情；视频按扩展名渲染 video 首帧） -->
               <div v-if="itemImages(item).length > 0" class="img-stack" @click.stop="openImageViewer(itemImages(item), 0)">
-                <img
-                  v-for="(img, i) in itemImages(item)"
-                  :key="i"
-                  :src="img"
-                  class="stack-thumb"
-                  :style="stackThumbStyle(i, itemImages(item).length)"
-                  alt="反馈图片"
-                />
+                <template v-for="(img, i) in itemImages(item)" :key="i">
+                  <video
+                    v-if="isVideoUrl(img)"
+                    :src="img"
+                    class="stack-thumb"
+                    :style="stackThumbStyle(i, itemImages(item).length)"
+                    muted
+                    preload="metadata"
+                  />
+                  <img
+                    v-else
+                    :src="img"
+                    class="stack-thumb"
+                    :style="stackThumbStyle(i, itemImages(item).length)"
+                    alt="反馈附件"
+                  />
+                </template>
                 <span v-if="itemImages(item).length > 1" class="stack-count">{{ itemImages(item).length }}</span>
               </div>
             </div>
@@ -268,9 +280,9 @@
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M1 4v6h6"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
                   放弃
                 </button>
-                <button v-if="item.status === 'processing' && isParticipant(item) && !isBeta(item)" class="act-btn act-resolve" @click="openResolveModal(item)">
+                <button v-if="item.status === 'processing' && isParticipant(item) && !isBeta(item)" class="act-btn act-resolve" :disabled="hasCompleted(item)" :title="hasCompleted(item) ? '您已确认完成，等待其他参与人' : ''" @click="openResolveModal(item)">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
-                  完成
+                  {{ hasCompleted(item) ? '已确认' : '完成' }}
                 </button>
                 <button v-if="(item.status === 'pending' || (item.status === 'processing' && !isParticipant(item))) && !isBeta(item)" class="act-btn act-claim" :class="{ 'act-transfer': item.status === 'processing' && !isParticipant(item) }" @click="claimFeedback(item.id)">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
@@ -310,7 +322,7 @@
               <span class="resolve-count">{{ resolveNote.length }}/1000</span>
             </label>
             <div class="create-field">
-              <span class="create-field-label">完成图片 <span class="optional">（可选，最多 6 张，将展示给提交反馈的用户）</span></span>
+              <span class="create-field-label">完成附件 <span class="optional">（可选，最多 6 个，将展示给提交反馈的用户）</span></span>
               <div
                 class="create-dropzone"
                 :class="{ dragging: resolveDragging, has: resolveImages.length > 0 }"
@@ -319,18 +331,19 @@
                 @drop.prevent="onResolveDrop"
                 @click="resolveFileInput?.click()"
               >
-                <input ref="resolveFileInput" type="file" accept="image/*" multiple hidden @change="onResolveFileChange" />
+                <input ref="resolveFileInput" type="file" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4" multiple hidden @change="onResolveFileChange" />
                 <div class="dropzone-icon">
                   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
                 </div>
                 <div class="dropzone-text">
-                  <strong>点击或拖拽图片到此处</strong>
-                  <span>完成图片为选填，将随完成说明一起展示给提交反馈的用户</span>
+                  <strong>点击或拖拽附件到此处</strong>
+                  <span>支持图片 / GIF / MP4，将随完成说明一起展示给提交反馈的用户</span>
                 </div>
               </div>
               <div v-if="resolveImages.length > 0" class="create-preview">
                 <div v-for="(img, i) in resolveImages" :key="i" class="preview-item">
-                  <img :src="img" class="preview-img" @click.stop="openImageViewer(resolveImages, i)" />
+                  <video v-if="isVideoUrl(img)" :src="img" class="preview-img" muted preload="metadata" @click.stop="openImageViewer(resolveImages, i)" />
+                  <img v-else :src="img" class="preview-img" @click.stop="openImageViewer(resolveImages, i)" />
                   <button class="preview-remove" @click.stop="removeResolveImage(i)">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
                   </button>
@@ -340,7 +353,7 @@
           </div>
           <div class="modal-foot">
             <button class="btn-cancel" :disabled="resolveSaving" @click="closeResolveModal">取消</button>
-            <button class="btn-confirm" :disabled="resolveSaving || !resolveNote.trim()" @click="confirmResolve">
+            <button class="btn-confirm" :disabled="resolveSaving || resolveReading > 0 || !resolveNote.trim()" @click="confirmResolve">
               {{ resolveSaving ? '提交中...' : '确认完成' }}
             </button>
           </div>
@@ -519,14 +532,23 @@
               </div>
               <p class="detail-content">{{ contentModalItem.content || '无内容' }}</p>
               <div v-if="itemImages(contentModalItem).length > 0" class="detail-imgs">
-                <img
-                  v-for="(img, i) in itemImages(contentModalItem)"
-                  :key="i"
-                  :src="img"
-                  class="detail-img"
-                  alt="反馈图片"
-                  @click.stop="openImageViewer(itemImages(contentModalItem), i)"
-                />
+                <template v-for="(img, i) in itemImages(contentModalItem)" :key="i">
+                  <video
+                    v-if="isVideoUrl(img)"
+                    :src="img"
+                    class="detail-img"
+                    muted
+                    preload="metadata"
+                    @click.stop="openImageViewer(itemImages(contentModalItem), i)"
+                  />
+                  <img
+                    v-else
+                    :src="img"
+                    class="detail-img"
+                    alt="反馈附件"
+                    @click.stop="openImageViewer(itemImages(contentModalItem), i)"
+                  />
+                </template>
               </div>
             </template>
           </div>
@@ -577,7 +599,7 @@
               <span class="create-count">{{ createContent.length }}/1000</span>
             </label>
             <div class="create-field">
-              <span class="create-field-label">图片 <span class="optional">（可选，最多 6 张）</span></span>
+              <span class="create-field-label">附件 <span class="optional">（可选，最多 6 个）</span></span>
               <div
                 class="create-dropzone"
                 :class="{ dragging: createDragging, has: createImages.length > 0 }"
@@ -586,18 +608,19 @@
                 @drop.prevent="onCreateDrop"
                 @click="createFileInput?.click()"
               >
-                <input ref="createFileInput" type="file" accept="image/*" multiple hidden @change="onCreateFileChange" />
+                <input ref="createFileInput" type="file" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4" multiple hidden @change="onCreateFileChange" />
                 <div class="dropzone-icon">
                   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
                 </div>
                 <div class="dropzone-text">
-                  <strong>点击或拖拽图片到此处</strong>
-                  <span>支持 JPG / PNG / GIF，单张不超过 8MB</span>
+                  <strong>点击或拖拽附件到此处</strong>
+                  <span>支持图片 / GIF / MP4，图片不超过 8MB、视频不超过 16MB</span>
                 </div>
               </div>
               <div v-if="createImages.length > 0" class="create-preview">
                 <div v-for="(img, i) in createImages" :key="i" class="preview-item">
-                  <img :src="img" class="preview-img" @click.stop="openImageViewer(createImages, i)" />
+                  <video v-if="isVideoUrl(img)" :src="img" class="preview-img" muted preload="metadata" @click.stop="openImageViewer(createImages, i)" />
+                  <img v-else :src="img" class="preview-img" @click.stop="openImageViewer(createImages, i)" />
                   <button class="preview-remove" @click.stop="removeCreateImage(i)">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
                   </button>
@@ -614,7 +637,7 @@
           </div>
           <div class="modal-foot">
             <button class="btn-cancel" :disabled="createSaving" @click="closeCreateModal">取消</button>
-            <button class="btn-confirm btn-create-submit" :disabled="createSaving || !createContent.trim() || !createType || !createPlatform" @click="submitCreate">
+            <button class="btn-confirm btn-create-submit" :disabled="createSaving || createReading > 0 || !createContent.trim() || !createType || !createPlatform" @click="submitCreate">
               {{ createSaving ? '发布中...' : '发布' }}
             </button>
           </div>
@@ -776,8 +799,18 @@
         <button v-if="imageViewerList.length > 1" class="viewer-nav viewer-prev" @click="prevImage">
           <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
         </button>
+        <video
+          v-if="imageViewerList[imageViewerIndex] && isVideoUrl(imageViewerList[imageViewerIndex])"
+          :key="imageViewerIndex"
+          :src="imageViewerList[imageViewerIndex]"
+          class="viewer-img ready"
+          controls
+          muted
+          autoplay
+          playsinline
+        />
         <img
-          v-if="imageViewerList[imageViewerIndex]"
+          v-else-if="imageViewerList[imageViewerIndex]"
           :src="imageViewerList[imageViewerIndex]"
           class="viewer-img"
           :class="{ ready: imageViewerReady }"
@@ -798,7 +831,13 @@ import { onMounted, onUnmounted, onActivated, onDeactivated } from 'vue'
 defineOptions({ name: 'FeedbackView' })
 import { fmtTime } from '@/utils/time'
 import { useFeedbackList } from '@/composables/feedback/list'
-import { useFeedbackImageViewer } from '@/composables/feedback/images'
+import {
+  useFeedbackImageViewer,
+  isVideoUrl,
+  itemImages,
+  resolveItemImages,
+  stackThumbStyle,
+} from '@/composables/feedback/images'
 import { useFeedbackCollab } from '@/composables/feedback/collab'
 import { useFeedbackLimitStats } from '@/composables/feedback/limit'
 import { useFeedbackCreateModal } from '@/composables/feedback/create'
@@ -815,7 +854,15 @@ import {
   hasErrorLogs,
   hasAllLogs,
   isBeta,
+  hasCompletedBy,
 } from '@/composables/feedback/shared'
+import { getAdminUser } from '@/api/client'
+import type { Feedback } from '@/api/feedback'
+
+const currentAdminName = getAdminUser()?.username || ''
+function hasCompleted(item: Feedback): boolean {
+  return hasCompletedBy(item, currentAdminName)
+}
 
 // ===== 列表与筛选 =====
 const {
@@ -846,9 +893,6 @@ const {
   nextImage,
   prevImage,
   onViewerKeydown,
-  itemImages,
-  resolveItemImages,
-  stackThumbStyle,
 } = useFeedbackImageViewer()
 
 // ===== 协作 =====
@@ -886,6 +930,7 @@ const {
   createPlatform,
   createContent,
   createImages,
+  createReading,
   createDragging,
   createSaving,
   createNotify,
@@ -906,6 +951,7 @@ const {
   resolveTarget,
   resolveNote,
   resolveImages,
+  resolveReading,
   resolveDragging,
   resolveFileInput,
   resolveSaving,

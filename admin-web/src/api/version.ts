@@ -86,10 +86,10 @@ export async function deleteBetaTester(payload: { device_id?: string; ciyuanxi_i
   return adminApi('delete_beta_tester', payload)
 }
 
-export async function getBetaTesterDetail(payload: { device_id: string }): Promise<ApiResponse<BetaTesterDetail>> {
+export async function getBetaTesterDetail(payload: { device_id?: string; ciyuanxi_id?: string }): Promise<ApiResponse<BetaTesterDetail>> {
   return adminApi<BetaTesterDetail>('get_beta_tester_detail', payload)
 }
 
-export async function updateBetaTesterNote(payload: { device_id: string; note: string }): Promise<ApiResponse> {
+export async function updateBetaTesterNote(payload: { device_id?: string; ciyuanxi_id?: string; note: string }): Promise<ApiResponse> {
   return adminApi('update_beta_tester_note', payload)
 }

@@ -91,7 +91,7 @@
                 </td>
                 <td class="col-time">{{ r.status === 'success' || r.status === 'failed' ? r.duration + 'ms' : '-' }}</td>
                 <td class="col-op">
-                  <button class="btn btn-sm btn-outline" :disabled="mainRunning || r.status === 'testing'" @click="testOne('main', i)">单独测试</button>
+                  <button class="btn btn-sm btn-outline" :disabled="mainRunning || r.status === 'testing'" @click="testOne(i)">单独测试</button>
                 </td>
               </tr>
             </tbody>
@@ -126,7 +126,6 @@ const mainApis: ApiConfig[] = [
   { name: 'check', method: 'GET', sign: false, desc: '服务器自检/数据库连接检查', body: {} },
   { name: 'install', method: 'GET', sign: false, desc: '数据库安装', body: {} },
   { name: 'get_source_status', method: 'GET', sign: false, desc: '获取音源状态', body: {} },
-  { name: 'get_server_load', method: 'GET', sign: true, desc: '获取服务器负载', body: {} },
   { name: 'get_captcha', method: 'GET', sign: false, desc: '获取人机验证配置', body: {} },
   { name: 'get_user_agreement', method: 'GET', sign: false, desc: '获取用户协议', body: {} },
   { name: 'get_version_status', method: 'POST', sign: true, desc: '获取版本状态', body: { version: '1.0.0' } },
@@ -255,7 +254,7 @@ function evaluateResult(api: ApiConfig, json: any, elapsed: number): TestResult 
 }
 
 // ===== 单接口测试 =====
-async function testOne(group: 'main', index: number) {
+async function testOne(index: number) {
   const apis = mainApis
   const results = mainResults
   const api = apis[index]
@@ -285,7 +284,7 @@ async function runAllMain() {
   mainResults.value = makeIdle(mainApis)
 
   for (let i = 0; i < mainApis.length; i++) {
-    await testOne('main', i)
+    await testOne(i)
   }
 
   mainRunning.value = false

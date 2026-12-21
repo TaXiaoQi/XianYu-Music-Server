@@ -40,8 +40,14 @@ fn safe_file_ext(file_name: &str) -> String {
 
 // 保留中文等 Unicode 字符（安装包原始名如「弦子音乐v1.0.3-...」），仅替换路径分隔符 /
 // Windows 非法字符 / 控制字符；URL 访问时由浏览器与 HTTP 客户端自动百分号编码。
+/// 版本列表存储为整份 JSON，保存/删除是读-改-写，进程内串行化避免并发覆盖丢版本
+fn desktop_version_lock() -> &'static tokio::sync::Mutex<()> {
+    static LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
 fn safe_file_stem(file_name: &str) -> String {
-    let base = file_name.rsplit(|c| c == '/' || c == '\\').next().unwrap_or("");
+    let base = file_name.rsplit(['/', '\\']).next().unwrap_or("");
     let stem = base.rsplit_once('.').map(|(s, _)| s).unwrap_or(base);
     let s: String = stem
         .chars()
@@ -158,16 +164,15 @@ pub async fn save_desktop_version(body: &str, ctx: &AdminCtx, pool: &MySqlPool) 
     let original_version = str_of(&data, "original_version").trim().to_string();
     let store_url = str_of(&data, "store_url").trim().to_string();
     // 蓝奏云等网盘外链的访问密码（选填）：下发侧据此走 /api/dl 代理解析直链
-    let mut download_pwd = str_of(&data, "download_pwd").trim().to_string();
-    if download_pwd.len() > 128 {
-        download_pwd.truncate(128);
-    }
+    // 按字符截断，禁止按字节截断 String（可能切在 UTF-8 字符中间直接 panic）
+    let download_pwd: String = str_of(&data, "download_pwd").trim().chars().take(128).collect();
     if !store_url.is_empty() && !store_url.starts_with("https://") {
         return err(400, "商店页链接必须以 https:// 开头");
     }
     if version.is_empty() {
         return err(400, "版本号不能为空");
     }
+    let _list_guard = desktop_version_lock().lock().await;
     let mut list = read_desktop_versions(pool).await;
     if !file_data.is_empty() {
         let file_bytes = match base64::engine::general_purpose::STANDARD.decode(&file_data) {
@@ -411,6 +416,7 @@ pub async fn delete_desktop_version(body: &str, ctx: &AdminCtx, pool: &MySqlPool
     if version.is_empty() {
         return err(400, "版本号不能为空");
     }
+    let _list_guard = desktop_version_lock().lock().await;
     let mut list = read_desktop_versions(pool).await;
     let before = list.len();
     // 先收集被删卡片引用的本站安装包文件名（仅 /uploads/packages/ 落盘路径，外链跳过）
@@ -444,9 +450,17 @@ pub async fn delete_desktop_version(body: &str, ctx: &AdminCtx, pool: &MySqlPool
     if write_desktop_versions(pool, &list).await.is_err() {
         return err(500, "数据库写入失败");
     }
-    // 配置写成功后级联删除安装包文件，避免垃圾残留
+    // 配置写成功后级联删除安装包文件，避免垃圾残留；仍被其他版本条目引用的文件不删
+    let still_referenced: std::collections::HashSet<&str> = list
+        .iter()
+        .filter_map(|item| item.get("downloadUrl").and_then(|v| v.as_str()))
+        .filter_map(|url| url.strip_prefix("/uploads/packages/"))
+        .collect();
     let packages_dir = std::path::Path::new("uploads").join("packages");
     for name in &removed_files {
+        if still_referenced.contains(name.as_str()) {
+            continue;
+        }
         let _ = std::fs::remove_file(packages_dir.join(name));
     }
     log_operation(pool, ctx, &format!("删除{}{}更新配置", system_label(&platform, &system), platform_label(&platform)), &version, "").await;
@@ -565,11 +579,20 @@ pub async fn delete_beta_tester(body: &str, ctx: &AdminCtx, pool: &MySqlPool) ->
     if device_id.is_empty() && ciyuanxi_id.is_empty() {
         return err(400, "参数错误");
     }
-    match sqlx::query("DELETE FROM beta_testers WHERE device_id = ? OR (ciyuanxi_id <> '' AND ciyuanxi_id = ?)")
-        .bind(&device_id)
-        .bind(&ciyuanxi_id)
-        .execute(pool)
-        .await
+    // 仅账号条目的 device_id 为空串：不能再用 `device_id = ? OR ...`，否则空串会命中所有账号型条目
+    let del = if !device_id.is_empty() {
+        sqlx::query("DELETE FROM beta_testers WHERE device_id = ? AND ciyuanxi_id = ?")
+            .bind(&device_id)
+            .bind(&ciyuanxi_id)
+            .execute(pool)
+            .await
+    } else {
+        sqlx::query("DELETE FROM beta_testers WHERE device_id = '' AND ciyuanxi_id = ?")
+            .bind(&ciyuanxi_id)
+            .execute(pool)
+            .await
+    };
+    match del
     {
         Ok(r) if r.rows_affected() > 0 => {
             let subject = if ciyuanxi_id.is_empty() { &device_id } else { &ciyuanxi_id };
@@ -592,12 +615,21 @@ pub async fn update_beta_tester_note(body: &str, ctx: &AdminCtx, pool: &MySqlPoo
     if note.chars().count() > 255 {
         return err(400, "备注不能超过 255 字");
     }
-    match sqlx::query("UPDATE beta_testers SET note = ? WHERE device_id = ? OR (ciyuanxi_id <> '' AND ciyuanxi_id = ?)")
-        .bind(&note)
-        .bind(&device_id)
-        .bind(&ciyuanxi_id)
-        .execute(pool)
-        .await
+    let upd = if !device_id.is_empty() {
+        sqlx::query("UPDATE beta_testers SET note = ? WHERE device_id = ? AND ciyuanxi_id = ?")
+            .bind(&note)
+            .bind(&device_id)
+            .bind(&ciyuanxi_id)
+            .execute(pool)
+            .await
+    } else {
+        sqlx::query("UPDATE beta_testers SET note = ? WHERE device_id = '' AND ciyuanxi_id = ?")
+            .bind(&note)
+            .bind(&ciyuanxi_id)
+            .execute(pool)
+            .await
+    };
+    match upd
     {
         Ok(r) if r.rows_affected() > 0 => {
             let subject = if ciyuanxi_id.is_empty() { &device_id } else { &ciyuanxi_id };
@@ -612,39 +644,60 @@ pub async fn update_beta_tester_note(body: &str, ctx: &AdminCtx, pool: &MySqlPoo
 pub async fn get_beta_tester_detail(body: &str, _ctx: &AdminCtx, pool: &MySqlPool) -> Response {
     let data = parse_body(body);
     let device_id = str_of(&data, "device_id").trim().to_string();
-    if device_id.is_empty() {
-        return err(400, "设备ID不能为空");
+    let ciyuanxi_id = str_of(&data, "ciyuanxi_id").trim().to_string();
+    if device_id.is_empty() && ciyuanxi_id.is_empty() {
+        return err(400, "设备ID与账号ID不能同时为空");
     }
 
-    let tester = sqlx::query("SELECT id, device_id, note, created_at FROM beta_testers WHERE device_id = ? LIMIT 1")
-        .bind(&device_id)
-        .fetch_optional(pool)
-        .await;
+    let tester = if !device_id.is_empty() {
+        sqlx::query("SELECT id, device_id, ciyuanxi_id, note, created_at FROM beta_testers WHERE device_id = ? AND (ciyuanxi_id = ? OR ? = '') LIMIT 1")
+            .bind(&device_id)
+            .bind(&ciyuanxi_id)
+            .bind(&ciyuanxi_id)
+            .fetch_optional(pool)
+            .await
+    } else {
+        // 仅账号型条目（device_id 为空串）按账号定位详情
+        sqlx::query("SELECT id, device_id, ciyuanxi_id, note, created_at FROM beta_testers WHERE device_id = '' AND ciyuanxi_id = ? LIMIT 1")
+            .bind(&ciyuanxi_id)
+            .fetch_optional(pool)
+            .await
+    };
     let tester_row = match tester {
         Ok(Some(r)) => r,
         Ok(None) => return err(404, "设备不在内测名单中"),
         Err(_) => return err(500, "数据库错误"),
     };
-
-    let fb = sqlx::query(
-        "SELECT f.ciyuanxi_id, COALESCE(u.nickname, f.nickname) AS nickname, \
-                f.device_brand, f.device_model, f.os_version, f.architecture, f.machine_name, f.app_version \
-         FROM user_feedback f LEFT JOIN app_users u ON u.ciyuanxi_id = f.ciyuanxi_id \
-         WHERE f.device_id = ? ORDER BY f.id DESC LIMIT 1",
-    )
-    .bind(&device_id)
-    .fetch_optional(pool)
-    .await;
-
-    let open = sqlx::query(
-        "SELECT os_version, device_model, device_name, app_version FROM app_open_log WHERE device_id = ? ORDER BY id DESC LIMIT 1",
-    )
-    .bind(&device_id)
-    .fetch_optional(pool)
-    .await;
-
     let str_col = |r: &sqlx::mysql::MySqlRow, col: &str| -> String {
         r.try_get::<Option<String>, _>(col).ok().flatten().unwrap_or_default()
+    };
+    // 以条目自身记录为准回填设备ID，仅账号条目后续设备维度查询自然为空
+    let tester_device_id = str_col(&tester_row, "device_id");
+    let tester_ciyuanxi_id = str_col(&tester_row, "ciyuanxi_id");
+
+    let fb = if tester_device_id.is_empty() {
+        Ok::<Option<sqlx::mysql::MySqlRow>, sqlx::Error>(None)
+    } else {
+        sqlx::query(
+            "SELECT f.ciyuanxi_id, COALESCE(u.nickname, f.nickname) AS nickname, \
+                    f.device_brand, f.device_model, f.os_version, f.architecture, f.machine_name, f.app_version \
+             FROM user_feedback f LEFT JOIN app_users u ON u.ciyuanxi_id = f.ciyuanxi_id \
+             WHERE f.device_id = ? ORDER BY f.id DESC LIMIT 1",
+        )
+        .bind(&tester_device_id)
+        .fetch_optional(pool)
+        .await
+    };
+
+    let open = if tester_device_id.is_empty() {
+        Ok::<Option<sqlx::mysql::MySqlRow>, sqlx::Error>(None)
+    } else {
+        sqlx::query(
+            "SELECT os_version, device_model, device_name, app_version FROM app_open_log WHERE device_id = ? ORDER BY id DESC LIMIT 1",
+        )
+        .bind(&tester_device_id)
+        .fetch_optional(pool)
+        .await
     };
 
     let device = match &fb {
@@ -672,28 +725,30 @@ pub async fn get_beta_tester_detail(body: &str, _ctx: &AdminCtx, pool: &MySqlPoo
 
     let mut accounts: Vec<Value> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
-    if let Ok(rows) = sqlx::query(
-        "SELECT o.ciyuanxi_id, COALESCE(u.nickname, '') AS nickname \
-         FROM app_open_log o LEFT JOIN app_users u ON u.ciyuanxi_id = o.ciyuanxi_id \
-         WHERE o.device_id = ? AND o.ciyuanxi_id != '' ORDER BY o.id DESC LIMIT 100",
-    )
-    .bind(&device_id)
-    .fetch_all(pool)
-    .await
-    {
-        for r in rows {
-            let cid = str_col(&r, "ciyuanxi_id");
-            if cid.is_empty() || seen.contains(&cid) {
-                continue;
-            }
-            seen.push(cid.clone());
-            accounts.push(json!({
-                "ciyuanxi_id": cid,
-                "nickname": str_col(&r, "nickname"),
-                "source": "启动记录",
-            }));
-            if accounts.len() >= 10 {
-                break;
+    if !tester_device_id.is_empty() {
+        if let Ok(rows) = sqlx::query(
+            "SELECT o.ciyuanxi_id, COALESCE(u.nickname, '') AS nickname \
+             FROM app_open_log o LEFT JOIN app_users u ON u.ciyuanxi_id = o.ciyuanxi_id \
+             WHERE o.device_id = ? AND o.ciyuanxi_id != '' ORDER BY o.id DESC LIMIT 100",
+        )
+        .bind(&tester_device_id)
+        .fetch_all(pool)
+        .await
+        {
+            for r in rows {
+                let cid = str_col(&r, "ciyuanxi_id");
+                if cid.is_empty() || seen.contains(&cid) {
+                    continue;
+                }
+                seen.push(cid.clone());
+                accounts.push(json!({
+                    "ciyuanxi_id": cid,
+                    "nickname": str_col(&r, "nickname"),
+                    "source": "启动记录",
+                }));
+                if accounts.len() >= 10 {
+                    break;
+                }
             }
         }
     }
@@ -706,6 +761,21 @@ pub async fn get_beta_tester_detail(body: &str, _ctx: &AdminCtx, pool: &MySqlPoo
                 "source": "反馈提交",
             }));
         }
+    }
+    // 仅账号型条目：名单条目自身即关联账号
+    if !tester_ciyuanxi_id.is_empty() && !seen.contains(&tester_ciyuanxi_id) {
+        let nickname: String = sqlx::query_scalar("SELECT COALESCE(nickname, '') FROM app_users WHERE ciyuanxi_id = ? LIMIT 1")
+            .bind(&tester_ciyuanxi_id)
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        accounts.insert(0, json!({
+            "ciyuanxi_id": tester_ciyuanxi_id,
+            "nickname": nickname,
+            "source": "内测名单",
+        }));
     }
 
     ok("ok", json!({

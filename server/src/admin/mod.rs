@@ -90,9 +90,7 @@ pub async fn verify_token(cfg: &crate::config::Config, header: Option<&str>, poo
                 .await
                 .ok()
                 .flatten();
-        let Some(ts) = invalid_before else {
-            return None;
-        };
+        let ts = invalid_before?;
         if (claims.iat as i64) < ts {
             return None;
         }
@@ -159,6 +157,18 @@ pub fn client_ip(headers: &HeaderMap, trust_proxy: bool, peer_ip: Option<&str>) 
 
 pub use crate::handlers::helpers::is_valid_email;
 pub use crate::handlers::helpers::{int_of, str_of};
+
+/// 读取时间列：兼容 DATETIME（NaiveDateTime）与字符串时间，空值返回空串
+pub fn datetime_col(row: &sqlx::mysql::MySqlRow, col: &str) -> String {
+    use sqlx::Row;
+    if let Ok(Some(s)) = row.try_get::<Option<String>, _>(col) {
+        return s;
+    }
+    if let Ok(Some(dt)) = row.try_get::<Option<chrono::NaiveDateTime>, _>(col) {
+        return dt.format("%Y-%m-%d %H:%M:%S").to_string();
+    }
+    String::new()
+}
 
 pub fn row_to_value(row: &sqlx::mysql::MySqlRow) -> Value {
     use sqlx::Row;
@@ -253,6 +263,7 @@ fn is_read_action(action: &str) -> bool {
             | "list_audit_records"
             | "list_feedback"
             | "get_feedback_detail"
+            | "get_feedback_limit"
             | "list_recycle_bin"
             | "feedback_admin_stats"
             // 日志类一律不放行（报错日志/登录日志等涉密读取，访客及低级别不可见）

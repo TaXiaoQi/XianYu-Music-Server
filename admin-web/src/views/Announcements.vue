@@ -376,6 +376,7 @@ async function save() {
     type: form.value.type,
     platform: form.value.platform,
     action_url: form.value.actionUrl.trim(),
+    enabled: form.value.enabled ? 1 : 0,
   }
 
   let res
@@ -383,7 +384,6 @@ async function save() {
     payload.id = editingId.value
     res = await adminApi('update_announcement', payload)
   } else {
-    payload.enabled = form.value.enabled ? 1 : 0
     res = await adminApi('add_announcement', payload)
   }
   saving.value = false

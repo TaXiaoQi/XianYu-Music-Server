@@ -258,7 +258,7 @@ pub async fn change_login(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Respo
         .bind(target_id)
         .execute(pool)
         .await;
-    let old_email: String = admin.get("email");
+    let old_email: String = admin.try_get::<Option<String>, _>("email").ok().flatten().unwrap_or_default();
     if !new_email.is_empty() && new_email != old_email {
         let _ = sqlx::query("UPDATE admin_users SET email = ? WHERE id = ?")
             .bind(&new_email)

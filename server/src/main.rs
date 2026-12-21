@@ -3,6 +3,7 @@ mod audit_policy;
 mod config;
 mod db;
 mod debug;
+mod feedback_media;
 mod handlers;
 mod image_compress;
 mod platform_catalog;
@@ -227,6 +228,8 @@ fn user_body_limit(action: &str) -> usize {
     match action {
         // 壁纸视频为 base64 data URL（约 4/3 膨胀），上限由后台 wallpaper_video_max_mb 配置
         "upload_wallpaper" | "upload_theme" => BIG_MB,
+        // 反馈附件支持 GIF/视频：最多 6 个 16MB 视频，base64 后约 128MB
+        "submit_feedback" => crate::feedback_media::MAX_FEEDBACK_BODY_BYTES,
         _ => DEFAULT_MB,
     }
 }
@@ -235,7 +238,12 @@ fn admin_body_limit(action: &str) -> usize {
     const BIG_MB: usize = 384 * 1024 * 1024;
     const DEFAULT_MB: usize = 48 * 1024 * 1024;
     match action {
-        "add_wallpaper" => BIG_MB,
+        // 壁纸视频 / 安装包（base64 内联，约 4/3 膨胀）/ 数据库导入（服务端允许 256MB SQL）走大请求体上限
+        "add_wallpaper" | "upload_package" | "save_desktop_version" | "import_db" => BIG_MB,
+        // 后台新建/完成反馈同样支持最多 6 个图片/GIF/MP4 附件
+        "create_feedback" | "resolve_feedback" | "collaborator_complete" => {
+            crate::feedback_media::MAX_FEEDBACK_BODY_BYTES
+        }
         _ => DEFAULT_MB,
     }
 }

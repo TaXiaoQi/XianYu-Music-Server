@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { Ref } from 'vue'
 import { banDevice, deleteEmptyFavoritePlaylists, deleteUser, resetListenDuration, toggleUserStatus } from '@/api/users'
 import type { User } from '@/api/users'
@@ -16,7 +16,27 @@ export function useBatchMode({ users, loadUsers }: BatchModeOptions) {
   const selectedIds = ref<Set<number>>(new Set())
   const batchLoading = ref(false)
   const selectedCount = computed(() => selectedIds.value.size)
-  const isAllSelected = computed(() => users.value.length > 0 && selectedIds.value.size === users.value.length)
+  const isAllSelected = computed(() => users.value.length > 0 && users.value.every(u => selectedIds.value.has(u.id)))
+
+  // 翻页/搜索后列表会换一批用户：剔除已不在当前页的选中项，避免批量操作误伤隐藏记录
+  watch(users, (list) => {
+    if (selectedIds.value.size === 0) return
+    const visible = new Set(list.map(u => u.id))
+    let changed = false
+    for (const id of Array.from(selectedIds.value)) {
+      if (!visible.has(id)) {
+        selectedIds.value.delete(id)
+        changed = true
+      }
+    }
+    if (changed) selectedIds.value = new Set(selectedIds.value)
+  })
+
+  // 仅返回当前列表里可见的已选用户 ID
+  function visibleSelectedIds(): number[] {
+    const visible = new Set(users.value.map(u => u.id))
+    return Array.from(selectedIds.value).filter(id => visible.has(id))
+  }
 
   function enterBatchMode() {
     selectedIds.value = new Set()
@@ -44,7 +64,7 @@ export function useBatchMode({ users, loadUsers }: BatchModeOptions) {
   }
 
   async function batchToggleSelected(status: number) {
-    const ids = [...selectedIds.value]
+    const ids = visibleSelectedIds()
     if (ids.length === 0) return
     const label = status ? '启用' : '禁用'
     let reason = ''
@@ -76,7 +96,7 @@ export function useBatchMode({ users, loadUsers }: BatchModeOptions) {
   }
 
   async function batchBanDevice() {
-    const ids = [...selectedIds.value]
+    const ids = visibleSelectedIds()
     if (ids.length === 0) return
     const targets: { id: number; name: string; deviceId: string }[] = []
     for (const u of users.value) {
@@ -116,7 +136,7 @@ export function useBatchMode({ users, loadUsers }: BatchModeOptions) {
   }
 
   async function batchResetDuration() {
-    const ids = [...selectedIds.value]
+    const ids = visibleSelectedIds()
     if (ids.length === 0) return
     const input = await webPrompt(`将重置选中的 ${ids.length} 个用户的听歌时长，请输入清除原因：`, '', { title: '批量重置听歌时长', placeholder: '清除原因（必填）' })
     if (input === null) return
@@ -145,7 +165,7 @@ export function useBatchMode({ users, loadUsers }: BatchModeOptions) {
   }
 
   async function batchDeleteSelected() {
-    const ids = [...selectedIds.value]
+    const ids = visibleSelectedIds()
     if (ids.length === 0) return
     const ok = await webConfirm(`确定删除选中的 ${ids.length} 个用户吗？此操作不可恢复。`, { title: '批量删除', confirmText: '确认删除' })
     if (!ok) return

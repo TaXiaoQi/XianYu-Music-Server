@@ -163,8 +163,8 @@
               <div class="field">
                 <span class="required">更新渠道</span>
                 <div class="enable-row channel-row">
-                  <button type="button" class="enable-btn channel-stable" :class="{ on: desktopDraftChannel === 'stable' }" @click="desktopDraftChannel = 'stable'">正式版</button>
-                  <button type="button" class="enable-btn channel-beta" :class="{ on: desktopDraftChannel === 'beta' }" @click="desktopDraftChannel = 'beta'">测试版</button>
+                  <button type="button" class="enable-btn channel-stable" :class="{ on: desktopDraftChannel === 'stable', locked: !!desktopEditingVersion }" :disabled="!!desktopEditingVersion" @click="desktopDraftChannel = 'stable'">正式版</button>
+                  <button type="button" class="enable-btn channel-beta" :class="{ on: desktopDraftChannel === 'beta', locked: !!desktopEditingVersion }" :disabled="!!desktopEditingVersion" @click="desktopDraftChannel = 'beta'">测试版</button>
                 </div>
                 <p v-if="desktopDraftChannel === 'beta'" class="field-hint">测试版仅对「内测名单」中的设备ID下发，普通用户检测更新与官网下载均不受影响。</p>
               </div>
@@ -643,6 +643,11 @@ async function waitDesktopUpload(): Promise<boolean> {
     const res = await uploadTask
     return res.code === 200
   }
+  // 取消了上传后 uploadTask 为空但安装包仍在：没有可用下载链接时不能当作已上传成功
+  if (desktopPackageFile.value && !desktopDraft.value.downloadUrl) {
+    desktopUploadError.value = desktopUploadError.value || '安装包尚未上传完成，请重新上传或取消安装包选择'
+    return false
+  }
   return !desktopUploadError.value
 }
 
@@ -1039,7 +1044,7 @@ async function openBetaDetail(t: any) {
   betaDetailVisible.value = true
   betaDetail.value = null
   betaDetailLoading.value = true
-  const res = await adminApi<any>('get_beta_tester_detail', { device_id: t.device_id })
+  const res = await adminApi<any>('get_beta_tester_detail', { device_id: t.device_id || '', ciyuanxi_id: t.ciyuanxi_id || '' })
   betaDetailLoading.value = false
   if (res.code === 200 && res.data) {
     betaDetail.value = res.data
@@ -1055,7 +1060,7 @@ async function saveBetaNote() {
   if (!tester) return
   const note = betaNoteEditDraft.value.trim()
   betaNoteSaving.value = true
-  const res = await adminApi('update_beta_tester_note', { device_id: tester.device_id, note })
+  const res = await adminApi('update_beta_tester_note', { device_id: tester.device_id || '', ciyuanxi_id: tester.ciyuanxi_id || '', note })
   betaNoteSaving.value = false
   if (res.code === 200) {
     tester.note = note

@@ -4,6 +4,7 @@ use sqlx::MySqlPool;
 use sqlx::Row;
 
 use super::{err, log_operation, ok, row_to_value, AdminCtx};
+use crate::feedback_media::{feedback_stem, save_feedback_attachment};
 use crate::handlers::helpers::{bool_of, int_of, parse_body, str_of};
 use super::*;
 
@@ -103,11 +104,16 @@ pub async fn resolve_beta_application(body: &str, ctx: &AdminCtx, pool: &MySqlPo
     if device_note.chars().count() > 255 {
         return err(400, "设备备注不能超过 255 字");
     }
+    // 事务内完成「状态落库 + 内测名单加入」，避免名单写入失败时反馈已被置为已解决却未加入设备
+    let mut tx = match pool.begin().await {
+        Ok(t) => t,
+        Err(_) => return err(500, "服务器错误"),
+    };
     let cur = sqlx::query_as::<_, (String, String, String)>(
-        "SELECT status, COALESCE(feedback_type, ''), COALESCE(device_id, '') FROM user_feedback WHERE id = ?",
+        "SELECT status, COALESCE(feedback_type, ''), COALESCE(device_id, '') FROM user_feedback WHERE id = ? AND deleted_at IS NULL FOR UPDATE",
     )
     .bind(id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await;
     let (status_val, fb_type, device_id) = match cur {
         Ok(Some(v)) => v,
@@ -121,13 +127,13 @@ pub async fn resolve_beta_application(body: &str, ctx: &AdminCtx, pool: &MySqlPo
         return err(409, "该申请已处于终态，无法变更");
     }
     let upd = sqlx::query(
-        "UPDATE user_feedback SET status = 'resolved', resolve_note = ?, resolve_images = '[]', assignee = ?, replied_by = ?, replied_at = NOW(), resolved_at = NOW(), notified_at = NULL, updated_at = NOW() WHERE id = ?",
+        "UPDATE user_feedback SET status = 'resolved', resolve_note = ?, resolve_images = '[]', assignee = ?, replied_by = ?, replied_at = NOW(), resolved_at = NOW(), notified_at = NULL, updated_at = NOW() WHERE id = ? AND deleted_at IS NULL",
     )
     .bind(&note)
     .bind(&ctx.username)
     .bind(&ctx.username)
     .bind(id)
-    .execute(pool)
+    .execute(&mut *tx)
     .await;
     match upd {
         Ok(r) if r.rows_affected() > 0 => {
@@ -139,14 +145,38 @@ pub async fn resolve_beta_application(body: &str, ctx: &AdminCtx, pool: &MySqlPo
                 } else {
                     device_note.clone()
                 };
-                sqlx::query("INSERT IGNORE INTO beta_testers (device_id, note) VALUES (?, ?)")
+                // beta_testers 已无 device_id 唯一索引，先查重避免重复同意时插入重复设备
+                let exists: i64 = match sqlx::query_scalar("SELECT COUNT(*) FROM beta_testers WHERE device_id = ?")
                     .bind(&device_id)
-                    .bind(final_note)
-                    .execute(pool)
+                    .fetch_one(&mut *tx)
                     .await
-                    .map(|r| r.rows_affected() > 0)
-                    .unwrap_or(false)
+                {
+                    Ok(v) => v,
+                    Err(e) => {
+                        tracing::error!("检查内测名单失败: {e}");
+                        return err(500, "加入内测名单失败");
+                    }
+                };
+                if exists > 0 {
+                    false
+                } else {
+                    match sqlx::query("INSERT INTO beta_testers (device_id, note) VALUES (?, ?)")
+                        .bind(&device_id)
+                        .bind(final_note)
+                        .execute(&mut *tx)
+                        .await
+                    {
+                        Ok(r) => r.rows_affected() > 0,
+                        Err(e) => {
+                            tracing::error!("加入内测名单失败: {e}");
+                            return err(500, "加入内测名单失败");
+                        }
+                    }
+                }
             };
+            if tx.commit().await.is_err() {
+                return err(500, "服务器错误");
+            }
             log_operation(
                 pool,
                 ctx,
@@ -184,38 +214,41 @@ pub async fn update_feedback_status(body: &str, ctx: &AdminCtx, pool: &MySqlPool
         if reason.chars().count() > 1000 {
             return err(400, "拒绝理由不能超过 1000 字");
         }
-        let cur = sqlx::query_as::<_, (String, String)>(
-            "SELECT status, COALESCE(assignee, '') FROM user_feedback WHERE id = ?",
-        )
-            .bind(id)
-            .fetch_optional(pool)
-            .await;
-        match cur {
-            Ok(Some((cur_status, assignee))) => {
-                if !assignee.is_empty() && assignee != ctx.username {
-                    return err(403, &format!("该反馈由 {} 认领，仅认领人可拒绝", assignee));
-                }
-                if cur_status == "resolved" || cur_status == "rejected" {
-                    return err(409, "该反馈已处于终态，无法变更");
-                }
+    }
+    // 所有状态变更统一校验：记录存在且未删除、非终态、非认领人不可操作
+    let cur = sqlx::query_as::<_, (String, String)>(
+        "SELECT status, COALESCE(assignee, '') FROM user_feedback WHERE id = ? AND deleted_at IS NULL",
+    )
+        .bind(id)
+        .fetch_optional(pool)
+        .await;
+    match cur {
+        Ok(Some((cur_status, assignee))) => {
+            if cur_status == "resolved" || cur_status == "rejected" {
+                return err(409, "该反馈已处于终态，无法变更");
             }
-            Ok(None) => return err(404, "反馈不存在"),
-            Err(_) => return err(500, "服务器错误"),
+            if !assignee.is_empty() && assignee != ctx.username {
+                return err(403, &format!("该反馈由 {} 认领，仅认领人可操作", assignee));
+            }
+            // 认领后的反馈不允许绕过认领流程直接退回待处理
+            if status == "pending" && !assignee.is_empty() {
+                return err(409, "已认领的反馈请先放弃认领再退回待处理");
+            }
         }
+        Ok(None) => return err(404, "反馈不存在"),
+        Err(_) => return err(500, "服务器错误"),
     }
     let upd = if status == "rejected" {
         sqlx::query(
             "UPDATE user_feedback SET status = ?,
                     assignee = ?, replied_by = ?, replied_at = NOW(),
                     reject_reason = ?, notified_at = NULL,
-                    resolved_at = CASE WHEN ? = 'resolved' THEN COALESCE(resolved_at, NOW()) ELSE resolved_at END,
-                    updated_at = NOW() WHERE id = ?",
+                    updated_at = NOW() WHERE id = ? AND deleted_at IS NULL AND status NOT IN ('resolved', 'rejected')",
         )
         .bind(&status)
         .bind(&ctx.username)
         .bind(&ctx.username)
         .bind(&reason)
-        .bind(&status)
         .bind(id)
         .execute(pool)
         .await
@@ -224,7 +257,7 @@ pub async fn update_feedback_status(body: &str, ctx: &AdminCtx, pool: &MySqlPool
             "UPDATE user_feedback SET status = ?,
                     claimed_at = CASE WHEN ? = 'processing' THEN COALESCE(claimed_at, NOW()) ELSE claimed_at END,
                     resolved_at = CASE WHEN ? = 'resolved' THEN COALESCE(resolved_at, NOW()) ELSE resolved_at END,
-                    updated_at = NOW() WHERE id = ?",
+                    updated_at = NOW() WHERE id = ? AND deleted_at IS NULL AND status NOT IN ('resolved', 'rejected')",
         )
         .bind(&status)
         .bind(&status)
@@ -234,10 +267,17 @@ pub async fn update_feedback_status(body: &str, ctx: &AdminCtx, pool: &MySqlPool
         .await
     };
     match upd {
-        Ok(_) => {
+        Ok(r) if r.rows_affected() > 0 => {
+            if status == "rejected" || status == "resolved" {
+                let _ = sqlx::query("UPDATE feedback_collab_requests SET status = 'expired', responded_at = NOW() WHERE feedback_id = ? AND status = 'pending'")
+                    .bind(id)
+                    .execute(pool)
+                    .await;
+            }
             log_operation(pool, ctx, "更新反馈状态", &format!("id={}", id), &format!("status={} 操作人={}", status, ctx.username)).await;
             ok("状态已更新", serde_json::Value::Null)
         }
+        Ok(_) => err(409, "该反馈状态已变化，请刷新后重试"),
         Err(_) => err(500, "服务器错误"),
     }
 }
@@ -250,7 +290,7 @@ pub async fn get_feedback_limit(_body: &str, _ctx: &AdminCtx, pool: &MySqlPool) 
 pub async fn update_feedback_limit(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Response {
     let data = parse_body(body);
     let limit = int_of(&data, "feedback_daily_limit");
-    if limit < 0 || limit > 10000 {
+    if !(0..=10000).contains(&limit) {
         return err(400, "每日上限需在 0 到 10000 之间");
     }
     let limit_text = limit.to_string();
@@ -291,13 +331,17 @@ pub async fn resolve_feedback(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> R
     if note.chars().count() > 1000 {
         return err(400, "完成说明不能超过 1000 字");
     }
-    let resolve_images_json = save_admin_resolve_images(&data, ctx);
+    // 事务 + 行锁完成「状态校验 → 落盘附件 → 置为已解决」，避免并发认领/完成导致状态覆盖或孤儿附件
+    let mut tx = match pool.begin().await {
+        Ok(t) => t,
+        Err(_) => return err(500, "服务器错误"),
+    };
     let cur = sqlx::query_as::<_, (String, String)>(
-        "SELECT status, COALESCE(assignee, '') FROM user_feedback WHERE id = ?",
+        "SELECT status, COALESCE(assignee, '') FROM user_feedback WHERE id = ? AND deleted_at IS NULL FOR UPDATE",
     )
-        .bind(id)
-        .fetch_optional(pool)
-        .await;
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await;
     match cur {
         Ok(Some((status_val, assignee))) => {
             if status_val != "processing" {
@@ -310,20 +354,29 @@ pub async fn resolve_feedback(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> R
         Ok(None) => return err(404, "反馈不存在"),
         Err(_) => return err(500, "服务器错误"),
     }
+    // 状态/认领人校验通过后再落盘附件，避免 403/409 请求遗留孤儿文件
+    let resolve_images_json = save_admin_resolve_attachments(&data, ctx);
     let upd = sqlx::query(
-        "UPDATE user_feedback SET status = 'resolved', resolve_note = ?, resolve_images = ?, assignee = ?, replied_by = ?, replied_at = NOW(), resolved_at = NOW(), notified_at = NULL, updated_at = NOW() WHERE id = ? AND status = 'processing'",
+        "UPDATE user_feedback SET status = 'resolved', resolve_note = ?, resolve_images = ?, assignee = ?, replied_by = ?, replied_at = NOW(), resolved_at = NOW(), notified_at = NULL, updated_at = NOW() WHERE id = ? AND status = 'processing' AND deleted_at IS NULL",
     )
     .bind(&note)
     .bind(&resolve_images_json)
     .bind(&ctx.username)
     .bind(&ctx.username)
     .bind(id)
-    .execute(pool)
+    .execute(&mut *tx)
     .await;
     match upd {
         Ok(r) => {
             if r.rows_affected() == 0 {
                 return err(409, "该反馈不是处理中状态，无法完成，请刷新后重试");
+            }
+            let _ = sqlx::query("UPDATE feedback_collab_requests SET status = 'expired', responded_at = NOW() WHERE feedback_id = ? AND status = 'pending'")
+                .bind(id)
+                .execute(&mut *tx)
+                .await;
+            if tx.commit().await.is_err() {
+                return err(500, "服务器错误");
             }
             log_operation(pool, ctx, "完成反馈", &format!("id={}", id), &format!("note={}", note)).await;
             ok("已标记为已完成", json!({ "id": id, "status": "resolved" }))
@@ -368,8 +421,8 @@ pub async fn create_feedback(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Re
         return err(400, "内容不能超过 1000 字");
     }
     let raw_images = data.get("images").and_then(|v| v.as_array()).cloned().unwrap_or_default();
-    if raw_images.len() > MAX_ADMIN_FEEDBACK_IMAGES {
-        return err(400, &format!("最多上传 {} 张图片", MAX_ADMIN_FEEDBACK_IMAGES));
+    if raw_images.len() > MAX_ADMIN_FEEDBACK_ATTACHMENTS {
+        return err(400, &format!("最多上传 {} 个附件", MAX_ADMIN_FEEDBACK_ATTACHMENTS));
     }
     let mut image_urls: Vec<String> = Vec::new();
     if !raw_images.is_empty() {
@@ -379,15 +432,11 @@ pub async fn create_feedback(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Re
             .unwrap_or(0);
         for (i, img_val) in raw_images.iter().enumerate() {
             let data_url = img_val.as_str().unwrap_or("");
-            if data_url.is_empty() || data_url.len() > MAX_ADMIN_FEEDBACK_IMAGE_BYTES {
+            if data_url.is_empty() {
                 continue;
             }
-            let bytes = match admin_data_url_to_bytes(data_url) {
-                Some(b) if b.len() <= MAX_ADMIN_FEEDBACK_IMAGE_BYTES => b,
-                _ => continue,
-            };
-            let name = format!("admin_feedback_{}_{}.jpg", ts, i);
-            if let Some(url) = compress_and_save_admin_feedback_image(&bytes, &name, 1600, 82) {
+            // 与客户端 submit_feedback 同口径：图片压 JPG，GIF/MP4 原样落盘（保留动画与视频封装）
+            if let Some(url) = save_feedback_attachment(data_url, &feedback_stem("admin_feedback", ts, i)) {
                 image_urls.push(admin_feedback_img_url(ctx, url));
             }
         }
@@ -403,7 +452,7 @@ pub async fn create_feedback(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Re
         .bind(&platform)
         .bind(&app_version)
         .bind(&images_json)
-        .bind(&category)
+        .bind(category)
         .bind(&ctx.ip)
         .execute(pool)
         .await;

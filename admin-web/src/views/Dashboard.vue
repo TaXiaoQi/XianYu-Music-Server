@@ -315,6 +315,7 @@ async function loadDashboard(silent = false) {
   const res = await adminApi<DashboardStats>('dashboard_stats')
   if (res.code === 200 && res.data) {
     stats.value = res.data
+    loadError.value = ''
     if (stats.value.public_api_url) publicApiUrl.value = stats.value.public_api_url
   } else if (!silent) {
     loadError.value = res.msg || '数据加载失败（数据库可能未连接）'

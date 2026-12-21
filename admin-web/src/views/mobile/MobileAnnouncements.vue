@@ -81,7 +81,7 @@
               <span class="plat-badge" :class="'plat-' + (item.platform || 'desktop')">{{ platformLabelKey(item.platform) }}</span>
             </div>
             <label class="switch" :title="item.enabled ? '点击禁用' : '点击启用'">
-              <input :checked="item.enabled" type="checkbox" @change="toggle(item, ($event.target as HTMLInputElement).checked)" />
+              <input :checked="item.enabled" type="checkbox" @change="toggle(item, $event)" />
               <span class="track"><span class="thumb"></span></span>
             </label>
           </div>
@@ -252,12 +252,15 @@ async function loadList() {
   loading.value = false
 }
 
-async function toggle(item: Announcement, enabled: boolean) {
+async function toggle(item: Announcement, e: Event) {
+  const input = e.target as HTMLInputElement
+  const enabled = input.checked
   const res = await adminApi('toggle_announcement', { id: item.id, enabled: enabled ? 1 : 0 })
   if (res.code === 200) {
     item.enabled = enabled
     showToast(enabled ? '已启用' : '已禁用', 'success')
   } else {
+    input.checked = !enabled
     showToast(res.msg || '操作失败')
   }
 }
@@ -310,6 +313,7 @@ async function save() {
     type: form.value.type,
     platform: form.value.platform,
     action_url: form.value.actionUrl.trim(),
+    enabled: form.value.enabled ? 1 : 0,
   }
 
   let res
@@ -317,7 +321,6 @@ async function save() {
     payload.id = editingId.value
     res = await adminApi('update_announcement', payload)
   } else {
-    payload.enabled = form.value.enabled ? 1 : 0
     res = await adminApi('add_announcement', payload)
   }
   saving.value = false

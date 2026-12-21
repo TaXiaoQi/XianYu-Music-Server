@@ -34,8 +34,10 @@ export function useFeedbackLimitStats() {
   }
 
   async function saveFeedbackLimit() {
-    const limit = Number(feedbackLimitInput.value)
-    if (!Number.isInteger(limit) || limit < 0 || limit > 10000) {
+    // 输入框清空时 v-model.number 得到 ''，Number('') === 0 会被误当成「不限」，先按原始文本校验
+    const raw = String(feedbackLimitInput.value ?? '').trim()
+    const limit = Number(raw)
+    if (!/^\d+$/.test(raw) || limit < 0 || limit > 10000) {
       showToast('每日上限需为 0 到 10000 的整数')
       return
     }

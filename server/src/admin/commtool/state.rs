@@ -36,9 +36,20 @@ pub struct SseClient {
 }
 
 pub struct WsClientHandle {
+    pub conn_id: String,
     pub url: String,
     pub connected_at: String,
     pub tx: mpsc::Sender<tokio_tungstenite::tungstenite::Message>,
+}
+
+impl WsClientHandle {
+    /// 仅当当前连接仍是 conn_id 对应实例才清理，避免旧连接的收尾任务误清新连接
+    pub(crate) fn clear_if_current(conn_id: &str) {
+        let mut guard = comm_state().ws_client.lock().unwrap();
+        if guard.as_ref().is_some_and(|h| h.conn_id == conn_id) {
+            *guard = None;
+        }
+    }
 }
 
 pub static COMM_STATE: OnceLock<CommState> = OnceLock::new();

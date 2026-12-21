@@ -4,8 +4,8 @@
     <div class="mobile-card mobile-toolbar">
       <div class="toolbar-slot">
         <div class="mobile-search-row">
-          <input v-model="keyword" class="mobile-input" placeholder="搜索设备ID / 型号 / 弦予号" @keyup.enter="loadDevices" />
-          <button class="mobile-btn primary" @click="loadDevices">搜索</button>
+          <input v-model="keyword" class="mobile-input" placeholder="搜索设备ID / 型号 / 弦予号" @keyup.enter="doSearch" />
+          <button class="mobile-btn primary" @click="doSearch">搜索</button>
           <button class="mobile-btn" @click="showBanForm = !showBanForm">{{ showBanForm ? '收起' : '手动封禁' }}</button>
           <button class="mobile-btn primary" @click="enterBatchMode">批量管理</button>
         </div>
@@ -113,6 +113,11 @@
           <button class="mobile-op-btn" @click="openActionMenu(d)">操作</button>
         </div>
       </div>
+    </div>
+    <div v-if="!loading && totalPages > 1" class="mobile-pager">
+      <button class="mobile-btn" :disabled="page <= 1" @click="goPage(page - 1)">上一页</button>
+      <span>第 {{ page }} / {{ totalPages }} 页（共 {{ total }} 台）</span>
+      <button class="mobile-btn" :disabled="page >= totalPages" @click="goPage(page + 1)">下一页</button>
     </div>
 
     <!-- 设备详情弹窗 -->
@@ -225,7 +230,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { adminApi, showToast } from '@/api/client'
 import { mobileConfirm, mobilePrompt, mobileActionMenu, mobileInfo, removeBackdropBlur } from '@/utils/mobileDialog'
 import { fmtDateTime } from '@/utils/time'
@@ -257,15 +262,28 @@ const loading = ref(true)
 const auth = useAuthStore()
 const keyword = ref('')
 const total = ref(0)
+const page = ref(1)
+const totalPages = ref(1)
+const bannedTotal = ref<number | null>(null)
 
 const stats = computed(() => {
-  const banned = devices.value.filter(d => d.ban_id).length
+  const banned = bannedTotal.value ?? devices.value.filter(d => d.ban_id).length
   return {
     total: total.value,
-    active: total.value - banned,
+    active: Math.max(0, total.value - banned),
     banned,
   }
 })
+
+function doSearch() {
+  page.value = 1
+  loadDevices()
+}
+function goPage(p: number) {
+  if (p < 1 || p > totalPages.value || p === page.value) return
+  page.value = p
+  loadDevices()
+}
 
 // ===== 平台切换（与桌面端/版本管理同款） =====
 const PLATFORM_TABS: { key: string; label: string }[] = [
@@ -280,13 +298,14 @@ const platformCounts = ref<Record<string, number>>({ all: 0, desktop: 0, mobile:
 function switchPlatform(key: string) {
   if (platformFilter.value === key) return
   platformFilter.value = key
+  page.value = 1
   loadDevices()
 }
 
 async function loadDevices() {
   loading.value = true
-  const res = await adminApi<{ total: number; platform_counts?: Record<string, number>; list: Device[] }>('list_all_devices', {
-    page: 1,
+  const res = await adminApi<{ total: number; banned_total?: number; total_pages?: number; platform_counts?: Record<string, number>; list: Device[] }>('list_all_devices', {
+    page: page.value,
     page_size: 50,
     keyword: keyword.value,
     platform: platformFilter.value === 'all' ? '' : platformFilter.value,
@@ -294,7 +313,14 @@ async function loadDevices() {
   if (res.code === 200 && res.data) {
     devices.value = res.data.list || []
     total.value = res.data.total
+    bannedTotal.value = typeof res.data.banned_total === 'number' ? res.data.banned_total : null
+    totalPages.value = Math.max(1, Number(res.data.total_pages) || 1)
     if (res.data.platform_counts) platformCounts.value = res.data.platform_counts
+    if (page.value > totalPages.value) {
+      page.value = totalPages.value
+      loading.value = false
+      return loadDevices()
+    }
   } else {
     devices.value = []
     showToast(res.msg || '加载失败')
@@ -404,8 +430,26 @@ async function deleteDevice(d: Device) {
 const isBatchMode = ref(false)
 const selectedIds = ref<Set<string>>(new Set())
 const selectedCount = computed(() => selectedIds.value.size)
-const isAllSelected = computed(() => devices.value.length > 0 && selectedIds.value.size === devices.value.length)
+const isAllSelected = computed(() => devices.value.length > 0 && devices.value.every(d => selectedIds.value.has(d.device_id)))
 const batchLoading = ref(false)
+
+// 翻页/筛选后剔除不在当前页的选中项，避免批量删除作用到不可见设备
+watch(devices, (list) => {
+  if (selectedIds.value.size === 0) return
+  const visible = new Set(list.map(d => d.device_id))
+  let changed = false
+  for (const id of Array.from(selectedIds.value)) {
+    if (!visible.has(id)) {
+      selectedIds.value.delete(id)
+      changed = true
+    }
+  }
+  if (changed) selectedIds.value = new Set(selectedIds.value)
+})
+function visibleSelectedIds(): string[] {
+  const visible = new Set(devices.value.map(d => d.device_id))
+  return Array.from(selectedIds.value).filter(id => visible.has(id))
+}
 
 function enterBatchMode() {
   selectedIds.value = new Set()
@@ -433,7 +477,7 @@ function toggleSelectAll() {
 }
 
 async function batchDelete() {
-  const ids = [...selectedIds.value]
+  const ids = visibleSelectedIds()
   if (ids.length === 0) return
   if (!(await mobileConfirm(`确定删除选中的 ${ids.length} 台设备的所有记录吗？此操作不可恢复。`))) return
   batchLoading.value = true
@@ -530,6 +574,15 @@ onMounted(loadDevices)
 </script>
 
 <style scoped>
+.mobile-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 14px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
 .mobile-toolbar {
   display: flex;
   flex-direction: column;

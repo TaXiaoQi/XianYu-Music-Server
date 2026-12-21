@@ -1,4 +1,4 @@
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import type { ComputedRef } from 'vue'
 import { showToast } from '@/api/client'
 import { webConfirm } from '@/utils/webDialog'
@@ -46,14 +46,29 @@ export function useFeedbackBatchRecycle(options: { filteredList: ComputedRef<Fee
     selectedIds.value = new Set(selectedIds.value)
   }
 
-  async function confirmBatchDelete() {
+  // 切换状态/类型/搜索筛选后，剔除当前不可见的已选项，避免误删被筛选隐藏的记录
+  watch(filteredList, (list) => {
     if (selectedIds.value.size === 0) return
-    const ok = await webConfirm(`确认将选中的 ${selectedIds.value.size} 条记录移入回收站？14 天内可恢复。`, {
+    const visible = new Set(list.map(f => f.id))
+    let changed = false
+    for (const id of Array.from(selectedIds.value)) {
+      if (!visible.has(id)) {
+        selectedIds.value.delete(id)
+        changed = true
+      }
+    }
+    if (changed) selectedIds.value = new Set(selectedIds.value)
+  })
+
+  async function confirmBatchDelete() {
+    const visibleIds = new Set(filteredList.value.map(f => f.id))
+    const ids = Array.from(selectedIds.value).filter(id => visibleIds.has(id))
+    if (ids.length === 0) return
+    const ok = await webConfirm(`确认将选中的 ${ids.length} 条记录移入回收站？14 天内可恢复。`, {
       title: '批量删除',
       confirmText: '删除',
     })
     if (!ok) return
-    const ids = Array.from(selectedIds.value)
     const res = await batchDeleteFeedback(ids)
     if (res.code === 200) {
       showToast(`已删除 ${res.data?.deleted ?? ids.length} 条记录`, 'success')

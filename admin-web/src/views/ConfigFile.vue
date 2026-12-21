@@ -12,15 +12,6 @@
       <div class="header-actions">
         <button class="btn-secondary" :disabled="loading || saving" @click="load">刷新</button>
         <button
-          class="btn-secondary"
-          :disabled="loading || saving || migrating || !isSuper"
-          :title="isSuper ? '' : '仅超级管理员可迁移本地缓存'"
-          @click="migrateCache"
-        >
-          <span v-if="migrating" class="spinner"></span>
-          {{ migrating ? '迁移中...' : '迁移本地缓存' }}
-        </button>
-        <button
           class="btn-primary"
           :disabled="loading || saving || !isSuper"
           :title="isSuper ? '' : '仅超级管理员可修改服务端配置文件'"
@@ -39,28 +30,6 @@
         <div class="notice-card">
       <strong>安全提示</strong>
       <span>密码和密钥不会明文回显。对应输入框留空表示保留原值，只有重新填写时才会覆盖。</span>
-    </div>
-
-    <div v-if="migrateResult" class="migrate-card">
-      <div class="section-title">最近一次迁移结果</div>
-      <div class="migrate-grid">
-        <div>
-          <strong>{{ migrateResult.users.ok }}</strong>
-          <span>用户成功</span>
-          <small v-if="migrateResult.users.failed">失败 {{ migrateResult.users.failed }}</small>
-        </div>
-        <div>
-          <strong>{{ migrateResult.settings.ok }}</strong>
-          <span>设置成功</span>
-          <small v-if="migrateResult.settings.failed">失败 {{ migrateResult.settings.failed }}</small>
-        </div>
-        <div>
-          <strong>{{ migrateResult.feedback.ok }}</strong>
-          <span>反馈成功</span>
-          <small v-if="migrateResult.feedback.failed">失败 {{ migrateResult.feedback.failed }}</small>
-        </div>
-      </div>
-      <p class="hint">迁移完成后请重启服务端，重启后会按当前 config.json 连接数据库。</p>
     </div>
 
     <div v-if="loading" class="state-box">
@@ -270,22 +239,8 @@ interface SecretFlags {
   has_hcaptcha_secret: boolean
 }
 
-interface MigrateCount {
-  ok: number
-  failed: number
-}
-
-interface MigrateResult {
-  users: MigrateCount
-  settings: MigrateCount
-  feedback: MigrateCount
-  need_restart: boolean
-}
-
 const loading = ref(false)
 const saving = ref(false)
-const migrating = ref(false)
-const migrateResult = ref<MigrateResult | null>(null)
 
 const form = reactive<ServerConfigForm>({
   db_host: '',
@@ -382,7 +337,7 @@ function validate(): string {
   if (!Number.isFinite(Number(form.db_port)) || Number(form.db_port) < 1 || Number(form.db_port) > 65535) {
     return '数据库端口必须在 1-65535 之间'
   }
-  if (!Number.isFinite(Number(form.api_timestamp_tolerance)) || Number(form.api_timestamp_tolerance) < 1) {
+  if (!Number.isFinite(Number(form.api_timestamp_tolerance)) || Number(form.api_timestamp_tolerance) < 1 || Number(form.api_timestamp_tolerance) > 86400) {
     return '签名时间容差必须大于 0'
   }
   return ''
@@ -420,29 +375,6 @@ async function save() {
   }
 }
 
-async function migrateCache() {
-  if (!isSuper.value) {
-    showToast('仅超级管理员可迁移本地缓存')
-    return
-  }
-  const ok = await webConfirm('迁移前请先保存正确的数据库连接配置。确定要把本地缓存数据迁移到数据库吗？', { title: '迁移数据', confirmText: '确定迁移' })
-  if (!ok) {
-    return
-  }
-  migrating.value = true
-  try {
-    const res = await adminApi<MigrateResult>('migrate_local_cache_to_database')
-    if (res.code === 200 && res.data) {
-      migrateResult.value = res.data
-      showToast(res.msg || '迁移完成，重启服务端后生效', 'success')
-    } else {
-      showToast(res.msg || '迁移失败')
-    }
-  } finally {
-    migrating.value = false
-  }
-}
-
 onMounted(load)
 </script>
 
@@ -476,7 +408,6 @@ onMounted(load)
   flex-shrink: 0;
 }
 .notice-card,
-.migrate-card,
 .config-card,
 .state-box {
   border: 1px solid var(--border);
@@ -498,35 +429,6 @@ onMounted(load)
 .notice-card span {
   color: var(--text-muted);
   font-size: 13px;
-}
-.migrate-card {
-  padding: 16px;
-}
-.migrate-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-}
-.migrate-grid div {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 14px;
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--card) 88%, #EC4141 4%);
-}
-.migrate-grid strong {
-  font-size: 24px;
-  color: #EC4141;
-}
-.migrate-grid span {
-  font-size: 13px;
-  font-weight: 800;
-  color: var(--text);
-}
-.migrate-grid small {
-  color: var(--text-muted);
 }
 .config-card {
   padding: 18px;
@@ -654,9 +556,6 @@ onMounted(load)
     justify-content: center;
   }
   .field-grid {
-    grid-template-columns: 1fr;
-  }
-  .migrate-grid {
     grid-template-columns: 1fr;
   }
   .notice-card {

@@ -180,7 +180,10 @@
                 <div class="resolve-text"><span class="resolve-label">完成说明</span><span>{{ f.resolve_note }}</span></div>
               </div>
               <div v-if="f.status === 'resolved' && resolveImagesOf(f).length > 0" class="resolve-imgs" @click.stop="openViewer(resolveImagesOf(f), 0)">
-                <img v-for="(img, i) in resolveImagesOf(f)" :key="i" :src="img" class="resolve-thumb" alt="完成图片" />
+                <template v-for="(img, i) in resolveImagesOf(f)" :key="i">
+                  <video v-if="isVideoUrl(img)" :src="img" class="resolve-thumb" muted preload="metadata" />
+                  <img v-else :src="img" class="resolve-thumb" alt="完成图片" />
+                </template>
                 <span v-if="resolveImagesOf(f).length > 1" class="resolve-count-badge">{{ resolveImagesOf(f).length }}</span>
               </div>
               <div v-if="f.status === 'rejected' && f.reject_reason" class="resolve-note reject-note">
@@ -189,16 +192,25 @@
               </div>
             </div>
           </div>
-          <!-- 图片堆叠（仅显示第一张） -->
+          <!-- 附件堆叠（仅显示第一张；视频按扩展名渲染 video 首帧） -->
           <div v-if="imagesOf(f).length > 0" class="img-stack" @click="openViewer(imagesOf(f), 0)">
-            <img
-              v-for="(img, i) in imagesOf(f)"
-              :key="i"
-              :src="img"
-              class="stack-thumb"
-              :style="stackThumbStyle(i, imagesOf(f).length)"
-              alt="反馈图片"
-            />
+            <template v-for="(img, i) in imagesOf(f)" :key="i">
+              <video
+                v-if="isVideoUrl(img)"
+                :src="img"
+                class="stack-thumb"
+                :style="stackThumbStyle(i, imagesOf(f).length)"
+                muted
+                preload="metadata"
+              />
+              <img
+                v-else
+                :src="img"
+                class="stack-thumb"
+                :style="stackThumbStyle(i, imagesOf(f).length)"
+                alt="反馈图片"
+              />
+            </template>
             <span v-if="imagesOf(f).length > 1" class="stack-count">{{ imagesOf(f).length }}</span>
           </div>
         </div>
@@ -231,9 +243,9 @@
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M1 4v6h6"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
               放弃
             </button>
-            <button v-if="f.status === 'processing' && isParticipant(f) && !isBeta(f)" class="act-btn act-resolve" @click="openResolve(f)">
+            <button v-if="f.status === 'processing' && isParticipant(f) && !isBeta(f)" class="act-btn act-resolve" :disabled="hasCompleted(f)" :title="hasCompleted(f) ? '您已确认完成，等待其他参与人' : ''" @click="openResolve(f)">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
-              完成
+              {{ hasCompleted(f) ? '已确认' : '完成' }}
             </button>
             <button v-if="(f.status === 'pending' || (f.status === 'processing' && !isParticipant(f))) && !isBeta(f)" class="act-btn act-claim" :class="{ 'act-transfer': f.status === 'processing' && !isParticipant(f) }" @click="claim(f)">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
@@ -253,26 +265,27 @@
           <strong>{{ resolveTarget.title || '无标题' }}</strong>
           <span>{{ resolveTarget.nickname || '匿名用户' }} · {{ resolveTarget.ciyuanxi_id || '-' }}</span>
         </div>
-        <textarea v-model="resolveNote" class="mobile-dialog-input" rows="4" placeholder="请填写完成说明（必填）" style="min-height:90px;resize:vertical;"></textarea>
+        <textarea v-model="resolveNote" class="mobile-dialog-input" rows="4" maxlength="1000" placeholder="请填写完成说明（必填）" style="min-height:90px;resize:vertical;"></textarea>
         <div class="mfb-resolve-images">
-          <span class="mfb-resolve-opt">完成图片（选填）</span>
+          <span class="mfb-resolve-opt">完成附件（选填）</span>
           <div class="mfb-dropzone mfb-resolve-dropzone" :class="{ dragging: resolveDragging, has: resolveImages.length > 0 }" @dragover.prevent="resolveDragging = true" @dragleave.prevent="resolveDragging = false" @drop.prevent="onResolveDrop" @click="resolveImageInput?.click()">
-            <input ref="resolveImageInput" type="file" accept="image/*" multiple hidden @change="onResolveFileChange" />
+            <input ref="resolveImageInput" type="file" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4" multiple hidden @change="onResolveFileChange" />
             <div class="mfb-dropzone-text">
-              <strong>{{ resolveImages.length > 0 ? `${resolveImages.length} 张图片已选择` : '点击选择完成图片' }}</strong>
-              <span>选填，将随完成说明一起展示给提交反馈的用户</span>
+              <strong>{{ resolveImages.length > 0 ? `已选择 ${resolveImages.length} 个附件` : '点击选择完成附件' }}</strong>
+              <span>支持图片 / GIF / MP4，选填，将随完成说明一起展示给提交反馈的用户</span>
             </div>
           </div>
           <div v-if="resolveImages.length > 0" class="mfb-preview">
             <div v-for="(img, i) in resolveImages" :key="i" class="mfb-preview-item">
-              <img :src="img" class="mfb-preview-img" @click.stop="openViewer(resolveImages, i)" />
+              <video v-if="isVideoUrl(img)" :src="img" class="mfb-preview-img" muted preload="metadata" @click.stop="openViewer(resolveImages, i)" />
+              <img v-else :src="img" class="mfb-preview-img" @click.stop="openViewer(resolveImages, i)" />
               <button class="mfb-preview-remove" @click.stop="resolveImages.splice(i, 1)">×</button>
             </div>
           </div>
         </div>
         <div class="mobile-dialog-actions">
           <button class="mobile-dialog-btn cancel" @click="closeResolve">取消</button>
-          <button class="mobile-dialog-btn confirm" :disabled="!resolveNote.trim()" @click="confirmResolve">{{ resolveSaving ? '提交中...' : '确认完成' }}</button>
+          <button class="mobile-dialog-btn confirm" :disabled="resolveSaving || resolveReading > 0 || !resolveNote.trim()" @click="confirmResolve">{{ resolveSaving ? '提交中...' : '确认完成' }}</button>
         </div>
       </div>
     </div>
@@ -287,10 +300,10 @@
           <strong>{{ rejectTarget.title || '无标题' }}</strong>
           <span>{{ rejectTarget.nickname || '匿名用户' }} · {{ rejectTarget.ciyuanxi_id || '-' }}</span>
         </div>
-        <textarea v-model="rejectNote" class="mobile-dialog-input" rows="4" placeholder="请填写拒绝理由（必填）" style="min-height:90px;resize:vertical;"></textarea>
+        <textarea v-model="rejectNote" class="mobile-dialog-input" rows="4" maxlength="1000" placeholder="请填写拒绝理由（必填）" style="min-height:90px;resize:vertical;"></textarea>
         <div class="mobile-dialog-actions">
           <button class="mobile-dialog-btn cancel" @click="closeReject">取消</button>
-          <button class="mobile-dialog-btn confirm danger" :disabled="!rejectNote.trim()" @click="confirmReject">{{ rejectSaving ? '提交中...' : '确认拒绝' }}</button>
+          <button class="mobile-dialog-btn confirm danger" :disabled="rejectSaving || !rejectNote.trim()" @click="confirmReject">{{ rejectSaving ? '提交中...' : '确认拒绝' }}</button>
         </div>
       </div>
     </div>
@@ -312,10 +325,10 @@
           <span>该申请未携带设备ID，同意后无法自动加入内测名单，请人工在版本管理中添加</span>
         </div>
         <input v-model="betaApproveDeviceNote" class="mobile-dialog-input" type="text" maxlength="255" placeholder="设备备注（可选），便于区分设备（如：张三的小米15）" />
-        <textarea v-model="betaApproveNote" class="mobile-dialog-input" rows="4" placeholder="请填写同意回执（必填）" style="min-height:90px;resize:vertical;"></textarea>
+        <textarea v-model="betaApproveNote" class="mobile-dialog-input" rows="4" maxlength="1000" placeholder="请填写同意回执（必填）" style="min-height:90px;resize:vertical;"></textarea>
         <div class="mobile-dialog-actions">
           <button class="mobile-dialog-btn cancel" @click="closeBetaApprove">取消</button>
-          <button class="mobile-dialog-btn confirm" :disabled="!betaApproveNote.trim()" @click="confirmBetaApprove">{{ betaApproveSaving ? '提交中...' : '确认同意' }}</button>
+          <button class="mobile-dialog-btn confirm" :disabled="betaApproveSaving || !betaApproveNote.trim()" @click="confirmBetaApprove">{{ betaApproveSaving ? '提交中...' : '确认同意' }}</button>
         </div>
       </div>
     </div>
@@ -364,15 +377,16 @@
             <span>发送外部通知</span>
           </label>
           <div class="mfb-dropzone" :class="{ dragging: createDragging, has: createImages.length > 0 }" @dragover.prevent="createDragging = true" @dragleave.prevent="createDragging = false" @drop.prevent="onDrop" @click="fileInput?.click()">
-            <input ref="fileInput" type="file" accept="image/*" multiple hidden @change="onFileChange" />
+            <input ref="fileInput" type="file" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4" multiple hidden @change="onFileChange" />
             <div class="mfb-dropzone-text">
-              <strong>{{ createImages.length > 0 ? `${createImages.length} 张图片已选择` : '点击或拖拽图片到此处' }}</strong>
-              <span>支持 JPG / PNG / GIF，单张不超过 8MB</span>
+              <strong>{{ createImages.length > 0 ? `已选择 ${createImages.length} 个附件` : '点击或拖拽附件到此处' }}</strong>
+              <span>支持图片 / GIF / MP4，图片不超过 8MB、视频不超过 16MB</span>
             </div>
           </div>
           <div v-if="createImages.length > 0" class="mfb-preview">
             <div v-for="(img, i) in createImages" :key="i" class="mfb-preview-item">
-              <img :src="img" class="mfb-preview-img" @click.stop="openViewer(createImages, i)" />
+              <video v-if="isVideoUrl(img)" :src="img" class="mfb-preview-img" muted preload="metadata" @click.stop="openViewer(createImages, i)" />
+              <img v-else :src="img" class="mfb-preview-img" @click.stop="openViewer(createImages, i)" />
               <button class="mfb-preview-remove" @click.stop="createImages.splice(i, 1)">×</button>
             </div>
           </div>
@@ -380,7 +394,7 @@
         </div>
         <div class="mobile-dialog-actions">
           <button class="mobile-dialog-btn cancel" @click="closeCreate">取消</button>
-          <button class="mobile-dialog-btn confirm" :disabled="createSaving || !createContent.trim() || !createType || !createPlatform" @click="submitCreate">{{ createSaving ? '发布中...' : '发布' }}</button>
+          <button class="mobile-dialog-btn confirm" :disabled="createSaving || createReading > 0 || !createContent.trim() || !createType || !createPlatform" @click="submitCreate">{{ createSaving ? '发布中...' : '发布' }}</button>
         </div>
       </div>
     </div>
@@ -476,7 +490,17 @@
     <div v-if="viewerVisible" class="mobile-dialog-overlay mfb-viewer" @click.self="viewerVisible = false">
       <button class="mfb-viewer-close" @click="viewerVisible = false">×</button>
       <button v-if="viewerList.length > 1" class="mfb-viewer-nav prev" @click="viewerPrev">‹</button>
-      <img v-if="viewerList[viewerIndex]" :src="viewerList[viewerIndex]" class="mfb-viewer-img" />
+      <video
+        v-if="viewerList[viewerIndex] && isVideoUrl(viewerList[viewerIndex])"
+        :key="viewerIndex"
+        :src="viewerList[viewerIndex]"
+        class="mfb-viewer-img"
+        controls
+        muted
+        autoplay
+        playsinline
+      />
+      <img v-else-if="viewerList[viewerIndex]" :src="viewerList[viewerIndex]" class="mfb-viewer-img" />
       <button v-if="viewerList.length > 1" class="mfb-viewer-nav next" @click="viewerNext">›</button>
       <div v-if="viewerList.length > 1" class="mfb-viewer-counter">{{ viewerIndex + 1 }} / {{ viewerList.length }}</div>
     </div>
@@ -508,14 +532,23 @@
           </div>
           <p class="mfb-detail-content">{{ contentDetailItem.content || '无内容' }}</p>
           <div v-if="imagesOf(contentDetailItem).length > 0" class="mfb-detail-imgs">
-            <img
-              v-for="(img, i) in imagesOf(contentDetailItem)"
-              :key="i"
-              :src="img"
-              class="mfb-detail-img"
-              alt="反馈图片"
-              @click.stop="openViewer(imagesOf(contentDetailItem), i)"
-            />
+            <template v-for="(img, i) in imagesOf(contentDetailItem)" :key="i">
+              <video
+                v-if="isVideoUrl(img)"
+                :src="img"
+                class="mfb-detail-img"
+                muted
+                preload="metadata"
+                @click.stop="openViewer(imagesOf(contentDetailItem), i)"
+              />
+              <img
+                v-else
+                :src="img"
+                class="mfb-detail-img"
+                alt="反馈图片"
+                @click.stop="openViewer(imagesOf(contentDetailItem), i)"
+              />
+            </template>
           </div>
         </div>
         <div class="mobile-dialog-actions">
@@ -528,7 +561,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, computed } from 'vue'
+import { onMounted, onUnmounted, ref, computed, watch } from 'vue'
 import { adminApi, showToast, getAdminUser } from '@/api/client'
 import { mobileConfirm, mobileActionMenu, mobileInfo, removeBackdropBlur } from '@/utils/mobileDialog'
 import { fmtTime } from '@/utils/time'
@@ -539,12 +572,21 @@ import {
   deviceInfoText,
   formatLogSize,
   hasAllLogs,
+  hasCompletedBy,
   hasErrorLogs,
   isBeta,
   platformLabel,
   statusLabel,
   systemTagOf,
 } from '@/composables/feedback/shared'
+import {
+  isVideoUrl,
+  checkFeedbackFile,
+  readFeedbackFile,
+  itemImages as imagesOf,
+  resolveItemImages as resolveImagesOf,
+  stackThumbStyle,
+} from '@/composables/feedback/images'
 import './MobilePage.css'
 
 const currentAdminName = getAdminUser()?.username || ''
@@ -567,6 +609,9 @@ function getCompletedDisplay(f: any): string {
   const total = 1 + collaboratorsOf(f).length
   return `完成 ${done}/${total}`
 }
+function hasCompleted(f: any): boolean {
+  return hasCompletedBy(f, currentAdminName)
+}
 
 const loading = ref(false)
 const status = ref('')
@@ -581,10 +626,6 @@ const appliedKeyword = ref('')
 
 function applySearch() {
   appliedKeyword.value = searchKeyword.value.trim()
-}
-function clearSearch() {
-  searchKeyword.value = ''
-  appliedKeyword.value = ''
 }
 
 function openLimitModal() {
@@ -633,38 +674,7 @@ function setStatus(s: string) {
   loadList()
 }
 
-// ===== 图片处理 =====
-function normalizeImgUrl(u: string): string {
-  if (u.startsWith('http://') || u.startsWith('https://')) {
-    try {
-      const parsed = new URL(u, window.location.origin)
-      if (parsed.origin !== window.location.origin) {
-        return window.location.origin + parsed.pathname + parsed.search
-      }
-      return u
-    } catch { return u }
-  }
-  return u
-}
-function imagesOf(f: any): string[] {
-  if (!f.images) return []
-  try {
-    const arr = JSON.parse(f.images)
-    return Array.isArray(arr) ? arr.filter((u: string) => typeof u === 'string' && (u.startsWith('http') || u.startsWith('/'))).map(normalizeImgUrl) : []
-  } catch { return [] }
-}
-function stackThumbStyle(i: number, total: number): Record<string, string> {
-  if (total <= 1) return {}
-  const offset = Math.min(i, 3) * 5
-  return { left: `${offset}px`, top: `${offset}px`, zIndex: String(total - i) }
-}
-function resolveImagesOf(f: any): string[] {
-  if (!f.resolve_images) return []
-  try {
-    const arr = JSON.parse(f.resolve_images)
-    return Array.isArray(arr) ? arr.filter((u: string) => typeof u === 'string' && (u.startsWith('http') || u.startsWith('/'))).map(normalizeImgUrl) : []
-  } catch { return [] }
-}
+// 附件解析/堆叠样式复用 composables/feedback/images（桌面端与移动端共用同一实现）
 
 // ===== 日志 =====
 const logVisible = ref(false)
@@ -686,13 +696,19 @@ async function openLogModal(item: any) {
 }
 function closeLog() { if (!logLoading.value) { logVisible.value = false; logTarget.value = null } }
 
-async function loadList() {
-  loading.value = true
+let listSeq = 0
+async function loadList(silent = false) {
+  const seq = ++listSeq
+  if (!silent) loading.value = true
   const res = await adminApi<any>('list_feedback', { status_filter: status.value === '' ? '' : status.value, sort: sortMode.value })
+  if (seq !== listSeq) return
   if (res.code === 200 && res.data) {
     list.value = res.data.list || []
     if (res.data.stats) stats.value = res.data.stats
-  } else { list.value = [] }
+  } else if (!silent) {
+    list.value = []
+    showToast(res.msg || '反馈列表加载失败')
+  }
   loading.value = false
 }
 
@@ -702,8 +718,10 @@ async function loadLimit() {
   if (res.code === 200 && res.data) limitInput.value = Number(res.data.feedback_daily_limit ?? 20)
 }
 async function saveLimit() {
-  const v = Number(limitInput.value)
-  if (!Number.isInteger(v) || v < 0 || v > 10000) return showToast('上限需为 0 到 10000 的整数')
+  // 清空输入框时 v-model.number 为 ''，不能按 Number('') === 0（不限）处理
+  const raw = String(limitInput.value ?? '').trim()
+  const v = Number(raw)
+  if (!/^\d+$/.test(raw) || v < 0 || v > 10000) return showToast('上限需为 0 到 10000 的整数')
   limitSaving.value = true
   const res = await adminApi('update_feedback_limit', { feedback_daily_limit: v })
   limitSaving.value = false
@@ -769,7 +787,7 @@ async function pollFeedbackAlerts() {
         await mobileInfo(n.content, { title: '反馈通知' })
       }
       await adminApi('mark_notifications_read', { ids: list.map((n: any) => n.id) })
-      await loadList()
+      await loadList(true)
     }
   } catch {
   } finally {
@@ -788,37 +806,33 @@ async function abandon(f: any) {
   } else { showToast(res.msg || '操作失败') }
 }
 
-// ===== 状态变更 =====
-async function setStatusOf(f: any, s: string) {
-  const ok = await mobileConfirm(s === 'rejected' ? '确认拒绝此反馈？' : '确认更新状态？', { title: '更新反馈状态', confirmText: '确认', danger: s === 'rejected' })
-  if (!ok) return
-  const res = await adminApi('update_feedback_status', { id: f.id, status: s })
-  if (res.code === 200) {
-    const old = f.status
-    f.status = s
-    if (stats.value[old as keyof typeof stats.value] !== undefined) (stats.value as any)[old]--
-    if (stats.value[s as keyof typeof stats.value] !== undefined) (stats.value as any)[s]++
-    showToast('状态已更新', 'success')
-  } else { showToast(res.msg || '操作失败') }
-}
-
 // ===== 完成弹窗 =====
 const resolveVisible = ref(false)
 const resolveTarget = ref<any>(null)
 const resolveNote = ref('')
 const resolveSaving = ref(false)
 const resolveImages = ref<string[]>([])
+const resolveReading = ref(0)
 const resolveDragging = ref(false)
 const resolveImageInput = ref<HTMLInputElement | null>(null)
+let resolveSession = 0
 function openResolve(f: any) {
+  resolveSession++
   resolveTarget.value = f
   resolveNote.value = ''
   resolveImages.value = []
+  resolveReading.value = 0
   resolveDragging.value = false
   resolveSaving.value = false
   resolveVisible.value = true
 }
-function closeResolve() { if (!resolveSaving.value) { resolveVisible.value = false; resolveTarget.value = null } }
+function closeResolve() {
+  if (resolveSaving.value) return
+  resolveSession++
+  resolveReading.value = 0
+  resolveVisible.value = false
+  resolveTarget.value = null
+}
 function onResolveFileChange(e: Event) {
   const input = e.target as HTMLInputElement
   if (input.files) handleResolveFiles(Array.from(input.files))
@@ -830,17 +844,26 @@ function onResolveDrop(e: DragEvent) {
   if (files) handleResolveFiles(Array.from(files))
 }
 function handleResolveFiles(files: File[]) {
-  const remaining = 6 - resolveImages.value.length
-  if (remaining <= 0) return showToast('最多上传 6 张图片')
+  const remaining = 6 - resolveImages.value.length - resolveReading.value
+  if (remaining <= 0) return showToast('最多上传 6 个附件')
+  const session = resolveSession
   for (const file of files.slice(0, remaining)) {
-    if (!file.type.startsWith('image/')) continue
-    if (file.size > 8 * 1024 * 1024) { showToast(`图片 ${file.name} 超过 8MB，已跳过`); continue }
-    const reader = new FileReader()
-    reader.onload = () => resolveImages.value.push(reader.result as string)
-    reader.readAsDataURL(file)
+    const err = checkFeedbackFile(file)
+    if (err) { showToast(err); continue }
+    resolveReading.value++
+    readFeedbackFile(file)
+      .then((dataUrl) => {
+        if (session !== resolveSession) return
+        if (resolveImages.value.length >= 6) return
+        resolveImages.value.push(dataUrl)
+      })
+      .catch(() => { if (session === resolveSession) showToast(`附件 ${file.name} 读取失败`) })
+      .finally(() => { if (session === resolveSession) resolveReading.value = Math.max(0, resolveReading.value - 1) })
   }
 }
 async function confirmResolve() {
+  if (resolveSaving.value) return
+  if (resolveReading.value > 0) return showToast('附件读取中，请稍候')
   if (!resolveTarget.value || !resolveNote.value.trim()) return
   resolveSaving.value = true
   const f = resolveTarget.value
@@ -874,15 +897,15 @@ const rejectSaving = ref(false)
 function openReject(f: any) { rejectTarget.value = f; rejectNote.value = ''; rejectSaving.value = false; rejectVisible.value = true }
 function closeReject() { if (!rejectSaving.value) { rejectVisible.value = false; rejectTarget.value = null } }
 async function confirmReject() {
+  if (rejectSaving.value) return
   if (!rejectTarget.value || !rejectNote.value.trim()) return
   rejectSaving.value = true
   const res = await adminApi('update_feedback_status', { id: rejectTarget.value.id, status: 'rejected', reason: rejectNote.value.trim() })
   rejectSaving.value = false
   if (res.code === 200) {
-    rejectTarget.value.status = 'rejected'
-    rejectTarget.value.reject_reason = rejectNote.value.trim()
     closeReject()
     showToast('已拒绝该反馈', 'success')
+    await loadList()
   } else { showToast(res.msg || '操作失败') }
 }
 
@@ -895,16 +918,15 @@ const betaApproveSaving = ref(false)
 function openBetaApprove(f: any) { betaApproveTarget.value = f; betaApproveNote.value = ''; betaApproveDeviceNote.value = ''; betaApproveSaving.value = false; betaApproveVisible.value = true }
 function closeBetaApprove() { if (!betaApproveSaving.value) { betaApproveVisible.value = false; betaApproveTarget.value = null; betaApproveNote.value = ''; betaApproveDeviceNote.value = '' } }
 async function confirmBetaApprove() {
+  if (betaApproveSaving.value) return
   if (!betaApproveTarget.value || !betaApproveNote.value.trim()) return
   betaApproveSaving.value = true
   const res = await adminApi('resolve_beta_application', { id: betaApproveTarget.value.id, note: betaApproveNote.value.trim(), device_note: betaApproveDeviceNote.value.trim() })
   betaApproveSaving.value = false
   if (res.code === 200) {
-    betaApproveTarget.value.status = 'resolved'
-    betaApproveTarget.value.resolve_note = betaApproveNote.value.trim()
     closeBetaApprove()
     showToast(res.data?.device_added ? '已同意，设备已自动加入内测名单' : '已同意该内测申请', 'success')
-    loadList()
+    await loadList()
   } else { showToast(res.msg || '操作失败') }
 }
 
@@ -926,11 +948,22 @@ function toggleSelectAll() {
   })
   selectedIds.value = new Set(selectedIds.value)
 }
-async function confirmBatchDelete() {
+watch(filteredList, (list) => {
   if (selectedIds.value.size === 0) return
-  const ok = await mobileConfirm(`确认将选中的 ${selectedIds.value.size} 条记录移入回收站？14 天内可恢复。`, { title: '批量删除', confirmText: '删除', danger: true })
+  const visible = new Set(list.map(f => f.id))
+  let changed = false
+  for (const id of Array.from(selectedIds.value)) {
+    if (!visible.has(id)) { selectedIds.value.delete(id); changed = true }
+  }
+  if (changed) selectedIds.value = new Set(selectedIds.value)
+})
+
+async function confirmBatchDelete() {
+  const visibleIds = new Set(filteredList.value.map(f => f.id))
+  const ids = Array.from(selectedIds.value).filter(id => visibleIds.has(id))
+  if (ids.length === 0) return
+  const ok = await mobileConfirm(`确认将选中的 ${ids.length} 条记录移入回收站？14 天内可恢复。`, { title: '批量删除', confirmText: '删除', danger: true })
   if (!ok) return
-  const ids = Array.from(selectedIds.value)
   const res = await adminApi('batch_delete_feedback', { ids })
   if (res.code === 200) {
     showToast(`已删除 ${res.data?.deleted ?? ids.length} 条记录`, 'success')
@@ -970,19 +1003,27 @@ const createType = ref<'problem' | 'suggestion' | ''>('')
 const createPlatform = ref<'desktop' | 'mobile' | 'watch' | ''>('')
 const createContent = ref('')
 const createImages = ref<string[]>([])
+const createReading = ref(0)
 const createDragging = ref(false)
 const createSaving = ref(false)
 const createNotify = ref(false)
 const fileInput = ref<HTMLInputElement | null>(null)
+let createSession = 0
 
 function openCreate() {
+  createSession++
   createType.value = ''; createPlatform.value = ''
   createContent.value = ''
-  createImages.value = []; createDragging.value = false; createSaving.value = false
+  createImages.value = []; createReading.value = 0; createDragging.value = false; createSaving.value = false
   createNotify.value = false
   createVisible.value = true
 }
-function closeCreate() { if (!createSaving.value) createVisible.value = false }
+function closeCreate() {
+  if (createSaving.value) return
+  createSession++
+  createReading.value = 0
+  createVisible.value = false
+}
 function onFileChange(e: Event) {
   const input = e.target as HTMLInputElement
   if (input.files) handleFiles(Array.from(input.files))
@@ -994,17 +1035,26 @@ function onDrop(e: DragEvent) {
   if (files) handleFiles(Array.from(files))
 }
 function handleFiles(files: File[]) {
-  const remaining = 6 - createImages.value.length
-  if (remaining <= 0) return showToast('最多上传 6 张图片')
+  const remaining = 6 - createImages.value.length - createReading.value
+  if (remaining <= 0) return showToast('最多上传 6 个附件')
+  const session = createSession
   for (const file of files.slice(0, remaining)) {
-    if (!file.type.startsWith('image/')) continue
-    if (file.size > 8 * 1024 * 1024) { showToast(`图片 ${file.name} 超过 8MB，已跳过`); continue }
-    const reader = new FileReader()
-    reader.onload = () => createImages.value.push(reader.result as string)
-    reader.readAsDataURL(file)
+    const err = checkFeedbackFile(file)
+    if (err) { showToast(err); continue }
+    createReading.value++
+    readFeedbackFile(file)
+      .then((dataUrl) => {
+        if (session !== createSession) return
+        if (createImages.value.length >= 6) return
+        createImages.value.push(dataUrl)
+      })
+      .catch(() => { if (session === createSession) showToast(`附件 ${file.name} 读取失败`) })
+      .finally(() => { if (session === createSession) createReading.value = Math.max(0, createReading.value - 1) })
   }
 }
 async function submitCreate() {
+  if (createSaving.value) return
+  if (createReading.value > 0) return showToast('附件读取中，请稍候')
   if (!createType.value) return showToast('请选择事项类型')
   if (!createPlatform.value) return showToast('请选择平台版本')
   if (!createContent.value.trim()) return showToast('请填写内容')

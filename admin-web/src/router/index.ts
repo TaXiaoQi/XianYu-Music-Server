@@ -384,10 +384,18 @@ const router = createRouter({
   routes,
 })
 
+// 移动端用户主动点击「切换到电脑端后台」后，本次会话不再强制跳回移动路由
+export const FORCE_DESKTOP_KEY = 'admin_force_desktop'
+
 router.beforeEach((to, _from, next) => {
   const isPublic = to.meta.public === true
   const hasToken = !!getToken()
   const isMobile = isMobileBrowser()
+
+  if (to.query.desktop === '1' && !to.path.startsWith('/m')) {
+    sessionStorage.setItem(FORCE_DESKTOP_KEY, '1')
+  }
+  const forceDesktop = sessionStorage.getItem(FORCE_DESKTOP_KEY) === '1'
 
   if (!isPublic && !hasToken) {
     next('/login')
@@ -395,8 +403,8 @@ router.beforeEach((to, _from, next) => {
     logoutByIdleTimeout()
     next(false)
   } else if (isPublic && hasToken && to.path === '/login') {
-    next(isMobile ? '/m/dashboard' : '/dashboard')
-  } else if (!isPublic && hasToken && isMobile && !to.path.startsWith('/m')) {
+    next(isMobile && !forceDesktop ? '/m/dashboard' : '/dashboard')
+  } else if (!isPublic && hasToken && isMobile && !forceDesktop && !to.path.startsWith('/m')) {
     next(toMobilePath(to.path))
   } else {
     if (!isPublic && hasToken) {

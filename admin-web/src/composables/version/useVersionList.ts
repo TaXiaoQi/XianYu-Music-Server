@@ -76,6 +76,7 @@ export function useVersionList(deps: VersionListDeps) {
       channel: channelOf(item),
       version: item.version,
       download_url: item.downloadUrl || '',
+      download_pwd: item.downloadPwd || '',
       update_content: item.updateContent || '',
       enabled: enabled ? 1 : 0,
       store_url: item.storeUrl || '',

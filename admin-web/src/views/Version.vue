@@ -240,10 +240,10 @@
             <div class="field">
               <label class="required">更新渠道</label>
               <div class="type-picker channel-picker">
-                <button class="type-option pick-stable" :class="{ active: desktopDraftChannel === 'stable' }" @click="desktopDraftChannel = 'stable'">
+                <button class="type-option pick-stable" :class="{ active: desktopDraftChannel === 'stable', locked: !!desktopEditingVersion }" :disabled="!!desktopEditingVersion" @click="desktopDraftChannel = 'stable'">
                   <span class="pick-dot"></span>正式版
                 </button>
-                <button class="type-option pick-beta-opt" :class="{ active: desktopDraftChannel === 'beta' }" @click="desktopDraftChannel = 'beta'">
+                <button class="type-option pick-beta-opt" :class="{ active: desktopDraftChannel === 'beta', locked: !!desktopEditingVersion }" :disabled="!!desktopEditingVersion" @click="desktopDraftChannel = 'beta'">
                   <span class="pick-dot"></span>测试版
                 </button>
               </div>

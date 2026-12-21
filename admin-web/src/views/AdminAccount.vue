@@ -464,7 +464,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
-import { adminApi, showToast, getAdminUser, setAdminUser } from '@/api/client'
+import { adminApi, showToast, clearToken } from '@/api/client'
 import { webConfirm } from '@/utils/webDialog'
 import { useAuthStore } from '@/stores/auth'
 import { fmtDateTime } from '@/utils/time'
@@ -505,6 +505,13 @@ function initialOf(name: string): string {
 }
 
 // ===== 变更账号等级 =====
+const ROLE_LABELS: Record<string, string> = {
+  super_admin: '超级管理',
+  admin: '一级管理',
+  admin2: '二级管理',
+  guest: '三级访客',
+}
+
 const roleModalVisible = ref(false)
 const roleSaving = ref(false)
 const roleTarget = ref<Admin | null>(null)
@@ -522,18 +529,30 @@ function closeRoleModal(): void {
 }
 async function doChangeRole(): Promise<void> {
   if (!roleTarget.value || roleSaving.value) return
+  const target = roleTarget.value
+  const newRole = roleForm.value.role
+  const transferSuper = newRole === 'super_admin'
+  const ok = await webConfirm(
+    transferSuper
+      ? `确认将超级管理转让给 "${target.username}"？转让后当前账号将降为一级管理并需要重新登录。`
+      : `确认将 "${target.username}" 的账号等级变更为「${ROLE_LABELS[newRole] || newRole}」？`,
+    { title: transferSuper ? '转让超级管理' : '变更账号等级', confirmText: '确认' },
+  )
+  if (!ok) return
   roleSaving.value = true
   try {
-    const res = await adminApi('change_admin_role', { id: roleTarget.value.id, role: roleForm.value.role })
-    if (res.code === 0) {
+    const res = await adminApi('change_admin_role', { id: target.id, role: newRole })
+    if (res.code === 200) {
       showToast(res.msg || '等级已变更', 'success')
-      const target = roleTarget.value
-      const newRole = roleForm.value.role
-      await loadList()
-      if (newRole === 'super_admin' && target && auth.user) {
-        auth.updateUser({ ...auth.user, role: 'admin' })
-      }
+      roleSaving.value = false
       closeRoleModal()
+      if (transferSuper) {
+        // 后端已使当前 token 失效并降级，清理本地登录态回登录页
+        clearToken()
+        window.location.href = '/login'
+        return
+      }
+      await loadList()
     } else {
       showToast(res.msg || '操作失败')
     }
@@ -696,15 +715,21 @@ function onAvatarFileChange(e: Event) {
 
 async function doUploadAvatar() {
   if (!avatarTarget.value || !avatarPreview.value) return
+  const targetId = avatarTarget.value.id
   avatarSaving.value = true
   const res = await adminApi('upload_admin_avatar', {
-    admin_id: avatarTarget.value.id,
+    admin_id: targetId,
     image: avatarPreview.value,
   })
   avatarSaving.value = false
   if (res.code === 200) {
     showToast('头像已更新', 'success')
-    avatarTarget.value.avatar_url = res.data?.avatar_url || avatarPreview.value
+    const newAvatar = res.data?.avatar_url || avatarPreview.value
+    avatarTarget.value.avatar_url = newAvatar
+    // 上传的是自己头像时同步顶栏/本地登录信息，避免顶栏头像停留在旧图
+    if (targetId === currentAdminId.value && auth.user) {
+      auth.updateUser({ id: auth.user.id, avatar_url: newAvatar })
+    }
     avatarModalVisible.value = false
     avatarTarget.value = null
     avatarPreview.value = ''
@@ -798,9 +823,16 @@ async function submitLogin() {
   loginSaving.value = false
   if (res.code === 200) {
     showToast(res.msg || '修改成功', 'success')
+    const newUsername = uname
     loginModalVisible.value = false
     loginTarget.value = null
-    await reloadAfterLoginChange()
+    if (isSelf && new_password) {
+      // 修改本人密码后服务端会作废当前 token，直接回登录页重新登录
+      clearToken()
+      window.location.href = '/login'
+      return
+    }
+    await reloadAfterLoginChange(isSelf, newUsername)
   } else {
     showToast(res.msg || '修改失败')
   }
@@ -810,13 +842,9 @@ function isValidEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
 }
 
-async function reloadAfterLoginChange() {
-  if (loginTarget.value && loginTarget.value.id === currentAdminId.value) {
-    const u = getAdminUser()
-    if (u) {
-      u.username = loginForm.value.new_username.trim()
-      setAdminUser(u)
-    }
+async function reloadAfterLoginChange(wasSelf: boolean, newUsername: string) {
+  if (wasSelf && auth.user) {
+    auth.updateUser({ id: auth.user.id, username: newUsername })
   }
   await loadList()
 }

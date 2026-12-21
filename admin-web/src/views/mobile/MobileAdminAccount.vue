@@ -131,9 +131,11 @@
 </template>
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { adminApi, showToast, getAdminUser } from '@/api/client'
+import { adminApi, showToast, getAdminUser, clearToken } from '@/api/client'
+import { useAuthStore } from '@/stores/auth'
 import './MobilePage.css'
 import { mobileConfirm, removeBackdropBlur } from '@/utils/mobileDialog'
+const auth = useAuthStore()
 const loading = ref(false), list = ref<any[]>([])
 const form = ref({ username: '', password: '', email: '', role: 'admin' })
 const adminUser = getAdminUser()
@@ -181,6 +183,13 @@ async function submitLogin() {
     showToast(res.msg || '修改成功', 'success')
     loginModalVisible.value = false
     loginTarget.value = null
+    if (isSelf && new_password) {
+      // 修改本人密码后服务端作废当前 token，回登录页重新登录
+      clearToken()
+      window.location.href = '/login'
+      return
+    }
+    if (isSelf && auth.user) auth.updateUser({ id: auth.user.id, username: uname })
     load()
   } else {
     showToast(res.msg || '修改失败')
@@ -219,11 +228,15 @@ async function submitRole() {
   const res = await adminApi('change_admin_role', { id: target.id, role: roleForm.value.role })
   roleSaving.value = false
   if (res.code === 200) {
+    const transferSuper = roleForm.value.role === 'super_admin'
     showToast(res.msg || '等级已变更', 'success')
     roleDialogVisible.value = false
     roleTarget.value = null
-    if (roleForm.value.role === 'super_admin') {
-      showToast('已转让，当前账号降为一级管理，超管操作将受限', 'success')
+    if (transferSuper) {
+      // 后端已使当前 token 失效并降级，清理本地登录态回登录页（与桌面端一致）
+      clearToken()
+      window.location.href = '/login'
+      return
     }
     load()
   } else {
@@ -264,6 +277,7 @@ async function onFileChange(e: Event) {
     const res = await adminApi('upload_admin_avatar', { admin_id: target.id, image: reader.result as string })
     if (res.code === 200) {
       target.avatar_url = res.data?.avatar_url || ''
+      if (target.id === currentId && auth.user) auth.updateUser({ id: auth.user.id, avatar_url: target.avatar_url })
       showToast('头像已更新', 'success')
     } else {
       showToast(res.msg || '上传失败')

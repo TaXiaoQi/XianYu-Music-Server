@@ -15,6 +15,7 @@
 
       <div class="toolbar-actions">
         <button class="btn btn-primary" @click="openAddModal">+ 添加用户</button>
+        <button class="btn" @click="openBannedDevicesModal">封禁设备管理</button>
         <div class="batch-slot">
           <Transition name="batch-slide">
             <div v-if="isBatchMode" key="batch" class="batch-bar">
@@ -595,7 +596,7 @@ const {
 } = useUserDevices()
 const {
   showBannedModal, bannedLoading, bannedDevices, banDeviceInput, banReasonInput,
-  manualBanDevice, unbanDeviceById,
+  openBannedDevicesModal, manualBanDevice, unbanDeviceById,
 } = useBannedDevices()
 const { showAvatarModal, avatarViewUser, avatarDeleting, openAvatarView, confirmDeleteAvatar } = useAvatarModal({ loadUsers })
 

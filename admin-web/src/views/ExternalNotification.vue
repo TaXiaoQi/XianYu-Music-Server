@@ -579,7 +579,7 @@
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
                 </span>
               </div>
-              <div class="client-card-body">
+              <div class="client-card-body" @click.stop>
                 <div class="form-section">
                   <div class="form-row-inline">
                     <label class="form-field form-field-grow">
@@ -643,7 +643,7 @@
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
                 </span>
               </div>
-              <div class="client-card-body">
+              <div class="client-card-body" @click.stop>
                 <div class="form-section">
                   <div class="form-row">
                     <div class="form-row-text">
@@ -711,7 +711,7 @@
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
                 </span>
               </div>
-              <div class="client-card-body">
+              <div class="client-card-body" @click.stop>
                 <div class="info-line">
                   <span>SSE 地址：<code>http://服务器IP:{{ commStatus.server_port || '8090' }}/sse</code></span>
                 </div>

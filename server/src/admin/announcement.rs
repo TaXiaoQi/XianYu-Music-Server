@@ -69,7 +69,7 @@ pub async fn add(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Response {
         return err(400, "标题和内容不能为空");
     }
     let typ = valid_type(&typ).to_string();
-    let platform = valid_platform(&str_of(&data, "platform").trim()).to_string();
+    let platform = valid_platform(str_of(&data, "platform").trim()).to_string();
     let mut list = read_announcements(pool).await;
     let max_id = list.iter().map(|a| a.get("id").and_then(|v| v.as_str()).and_then(|s| s.parse::<i64>().ok()).unwrap_or(0)).max().unwrap_or(0);
     let new_id = (max_id + 1).to_string();
@@ -93,7 +93,9 @@ pub async fn update(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Response {
     let typ = str_of(&data, "type");
     let typ = if typ.is_empty() { "info".to_string() } else { valid_type(&typ).to_string() };
     let action_url = str_of(&data, "action_url").trim().to_string();
-    let platform = valid_platform(&str_of(&data, "platform").trim()).to_string();
+    let platform = valid_platform(str_of(&data, "platform").trim()).to_string();
+    // enabled 为选填：传了才更新，避免旧调用方不传时误把公告禁用
+    let enabled = if data.get("enabled").is_some() { Some(int_of(&data, "enabled") != 0) } else { None };
     if id.is_empty() || title.is_empty() || content.is_empty() {
         return err(400, "参数错误");
     }
@@ -106,6 +108,9 @@ pub async fn update(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Response {
             a["type"] = json!(typ);
             a["platform"] = json!(platform);
             a["actionUrl"] = json!(action_url);
+            if let Some(en) = enabled {
+                a["enabled"] = json!(en);
+            }
             a["updated_at"] = json!(now_ymd_hms());
             found = true;
             break;

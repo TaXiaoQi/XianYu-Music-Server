@@ -37,7 +37,24 @@ beforeEach(() => {
   vi.clearAllMocks()
   vi.useFakeTimers()
   localStorageMock.clear()
+  vi.spyOn(emailApi, 'getCaptchaConfig').mockResolvedValue({
+    code: 200,
+    msg: '',
+    data: { enabled: false, provider: 'off', site_key: '' },
+  })
+  vi.spyOn(emailApi, 'getBuiltinCaptcha').mockResolvedValue({
+    code: 200,
+    msg: '',
+    data: { captcha_id: 'cap1', question: '1 + 1 = ?' },
+  })
 })
+
+async function fillCaptcha(wrapper: ReturnType<typeof mountComponent>) {
+  await flushPromises()
+  const input = wrapper.find('.builtin-captcha-row input')
+  expect(input.exists()).toBe(true)
+  await input.setValue('2')
+}
 
 afterEach(() => {
   vi.useRealTimers()
@@ -92,6 +109,7 @@ describe('EmailRegister.vue', () => {
 
     const wrapper = mountComponent()
     await wrapper.find('input[type="email"]').setValue('user@test.com')
+    await fillCaptcha(wrapper)
     await wrapper.find('.code-btn').trigger('click')
     await flushPromises()
 
@@ -114,6 +132,7 @@ describe('EmailRegister.vue', () => {
 
     const wrapper = mountComponent()
     await wrapper.find('input[type="email"]').setValue('user@test.com')
+    await fillCaptcha(wrapper)
     await wrapper.find('.code-btn').trigger('click')
     await flushPromises()
 
@@ -133,10 +152,11 @@ describe('EmailRegister.vue', () => {
     const wrapper = mountComponent()
 
     await wrapper.find('input[type="email"]').setValue('new@test.com')
+    await fillCaptcha(wrapper)
     const inputs = wrapper.findAll('input')
-    await inputs[1].setValue('123456')
-    await inputs[2].setValue('pass123')
+    await inputs[2].setValue('123456')
     await inputs[3].setValue('pass123')
+    await inputs[4].setValue('pass123')
 
     await wrapper.find('form').trigger('submit.prevent')
     await flushPromises()
@@ -154,10 +174,11 @@ describe('EmailRegister.vue', () => {
     const wrapper = mountComponent()
 
     await wrapper.find('input[type="email"]').setValue('new@test.com')
+    await fillCaptcha(wrapper)
     const inputs = wrapper.findAll('input')
-    await inputs[1].setValue('123456')
-    await inputs[2].setValue('pass123')
-    await inputs[3].setValue('different')
+    await inputs[2].setValue('123456')
+    await inputs[3].setValue('pass123')
+    await inputs[4].setValue('different')
 
     await wrapper.find('form').trigger('submit.prevent')
     await flushPromises()
@@ -177,10 +198,11 @@ describe('EmailRegister.vue', () => {
     const wrapper = mountComponent()
 
     await wrapper.find('input[type="email"]').setValue('new@test.com')
+    await fillCaptcha(wrapper)
     const inputs = wrapper.findAll('input')
-    await inputs[1].setValue('123456')
-    await inputs[2].setValue('pass123')
+    await inputs[2].setValue('123456')
     await inputs[3].setValue('pass123')
+    await inputs[4].setValue('pass123')
 
     await wrapper.find('form').trigger('submit.prevent')
     await flushPromises()

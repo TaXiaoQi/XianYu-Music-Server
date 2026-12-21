@@ -36,7 +36,24 @@ function mountComponent() {
 beforeEach(() => {
   vi.clearAllMocks()
   localStorageMock.clear()
+  vi.spyOn(emailApi, 'getCaptchaConfig').mockResolvedValue({
+    code: 200,
+    msg: '',
+    data: { enabled: false, provider: 'off', site_key: '' },
+  })
+  vi.spyOn(emailApi, 'getBuiltinCaptcha').mockResolvedValue({
+    code: 200,
+    msg: '',
+    data: { captcha_id: 'cap1', question: '1 + 1 = ?' },
+  })
 })
+
+async function fillCaptcha(wrapper: ReturnType<typeof mountComponent>) {
+  await flushPromises()
+  const input = wrapper.find('.builtin-captcha-row input')
+  expect(input.exists()).toBe(true)
+  await input.setValue('2')
+}
 
 describe('EmailLogin.vue', () => {
   it('应渲染品牌标题和表单', () => {
@@ -84,10 +101,11 @@ describe('EmailLogin.vue', () => {
 
     await wrapper.find('input[type="email"]').setValue('test@x.com')
     await wrapper.find('input[type="password"]').setValue('password123')
+    await fillCaptcha(wrapper)
     await wrapper.find('form').trigger('submit.prevent')
     await flushPromises()
 
-    expect(loginSpy).toHaveBeenCalledWith('test@x.com', 'password123')
+    expect(loginSpy).toHaveBeenCalledWith('test@x.com', 'password123', { captchaId: 'cap1', captchaAnswer: '2' })
     expect(localStorageMock.getItem('email_token')).toBe('test-jwt-token')
     expect(mockPush).toHaveBeenCalledWith('/email/home')
   })
@@ -104,6 +122,7 @@ describe('EmailLogin.vue', () => {
 
     await wrapper.find('input[type="email"]').setValue('test@x.com')
     await wrapper.find('input[type="password"]').setValue('wrongpass')
+    await fillCaptcha(wrapper)
     await wrapper.find('form').trigger('submit.prevent')
     await flushPromises()
 
@@ -119,6 +138,7 @@ describe('EmailLogin.vue', () => {
 
     await wrapper.find('input[type="email"]').setValue('test@x.com')
     await wrapper.find('input[type="password"]').setValue('password123')
+    await fillCaptcha(wrapper)
     await wrapper.find('form').trigger('submit.prevent')
     await flushPromises()
 

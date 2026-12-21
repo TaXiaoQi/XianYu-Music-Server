@@ -101,75 +101,21 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { adminApi, showToast } from '@/api/client'
-
-interface AcknowledgementsItem {
-  name: string
-  url: string
-}
-
-interface AboutConfig {
-  officialSiteUrl: string
-  updateEnabled: boolean
-  projectUrl: string
-  joinGroupUrl: string
-  referenceProjects: AcknowledgementsItem[]
-  acknowledgements: AcknowledgementsItem[]
-}
-
-const desktopDefaults: AboutConfig = {
-  officialSiteUrl: 'https://xianyumusic.cn',
-  updateEnabled: true,
-  projectUrl: 'https://github.com/TaXiaoQi/XianYu-Music-Desktop',
-  joinGroupUrl: 'https://qm.qq.com/q/kvteWSD8yY',
-  referenceProjects: [
-    { name: 'Lycia Player', url: 'https://github.com/Billy636/LyciaMusic' },
-    { name: 'BakaMusic', url: 'https://github.com/Zencok/BakaMusic' },
-  ],
-  acknowledgements: [
-    { name: '@Billy636', url: 'https://github.com/Billy636' },
-    { name: '@Zencok', url: 'https://github.com/Zencok' },
-    { name: '@kiomosu', url: 'https://github.com/kiomosu' },
-  ],
-}
-
-const mobileDefaults: AboutConfig = {
-  ...desktopDefaults,
-  projectUrl: 'https://github.com/TaXiaoQi/XianYu-Music-Mobile',
-  referenceProjects: [
-    { name: '弦予音乐桌面端', url: 'https://github.com/TaXiaoQi/XianYu-Music-Desktop' },
-    { name: 'BakaMusic', url: 'https://github.com/Zencok/BakaMusic' },
-    { name: 'BiliPai', url: 'https://github.com/jay3-yy/BiliPai/releases' },
-    { name: 'RawS', url: 'https://github.com/QFDY-GZC/RawS-Music' },
-  ],
-  acknowledgements: [
-    { name: '@Zencok', url: 'https://github.com/Zencok' },
-    { name: '@jay3-yy', url: 'https://github.com/jay3-yy' },
-    { name: '@QFDY-GZC', url: 'https://github.com/QFDY-GZC' },
-  ],
-}
-
-const watchDefaults: AboutConfig = {
-  ...desktopDefaults,
-  referenceProjects: [
-    { name: '弦予音乐移动端', url: 'https://github.com/TaXiaoQi/XianYu-Music-Mobile' },
-  ],
-}
+import {
+  ABOUT_PLATFORMS,
+  aboutDefaultsOf,
+  cloneAboutConfig,
+} from '@/utils/aboutConfig'
+import type { AboutConfig, AboutPlatformKey } from '@/utils/aboutConfig'
 
 const loading = ref(true)
 const saving = ref(false)
-const platform = ref<'desktop' | 'mobile' | 'watch'>('desktop')
-const defaultConfig = computed(() =>
-  platform.value === 'mobile' ? mobileDefaults : platform.value === 'watch' ? watchDefaults : desktopDefaults,
-)
-const form = ref<AboutConfig>({ ...desktopDefaults })
+const platform = ref<AboutPlatformKey>('desktop')
+const defaultConfig = computed(() => aboutDefaultsOf(platform.value))
+const form = ref<AboutConfig>(cloneAboutConfig(aboutDefaultsOf('desktop')))
+const PLATFORMS = ABOUT_PLATFORMS
 
-const PLATFORMS = [
-  { key: 'desktop' as const, label: '桌面端' },
-  { key: 'mobile' as const, label: '移动端' },
-  { key: 'watch' as const, label: '腕上端' },
-]
-
-function switchPlatform(key: 'desktop' | 'mobile' | 'watch') {
+function switchPlatform(key: AboutPlatformKey) {
   if (platform.value === key || loading.value || saving.value) return
   platform.value = key
   loadConfig()
@@ -179,12 +125,16 @@ async function loadConfig() {
   loading.value = true
   const res = await adminApi<Partial<AboutConfig>>('get_about_config_admin', { platform: platform.value })
   if (res.code === 200 && res.data) {
-    form.value = { ...defaultConfig.value, ...res.data }
-    if (!Array.isArray(form.value.referenceProjects)) {
-      form.value.referenceProjects = [...defaultConfig.value.referenceProjects]
-    }
-    if (!Array.isArray(form.value.acknowledgements)) {
-      form.value.acknowledgements = [...defaultConfig.value.acknowledgements]
+    const defaults = defaultConfig.value
+    form.value = {
+      ...cloneAboutConfig(defaults),
+      ...res.data,
+      referenceProjects: Array.isArray(res.data.referenceProjects)
+        ? res.data.referenceProjects.map(i => ({ name: i?.name || '', url: i?.url || '' }))
+        : cloneAboutConfig(defaults).referenceProjects,
+      acknowledgements: Array.isArray(res.data.acknowledgements)
+        ? res.data.acknowledgements.map(i => ({ name: i?.name || '', url: i?.url || '' }))
+        : cloneAboutConfig(defaults).acknowledgements,
     }
   } else {
     showToast(res.msg || '加载配置失败')

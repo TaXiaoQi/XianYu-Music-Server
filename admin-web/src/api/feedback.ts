@@ -9,6 +9,8 @@ export interface Feedback {
   content: string
   status: string
   admin_reply: string | null
+  images?: string | null
+  resolve_images?: string | null
   error_logs?: string | null
   all_logs?: string | null
   log_meta?: string | null

@@ -8,7 +8,7 @@
       </router-link>
     </section>
 
-    <router-link to="/dashboard" class="desktop-link">切换到电脑端后台</router-link>
+    <router-link to="/dashboard?desktop=1" class="desktop-link">切换到电脑端后台</router-link>
   </div>
 </template>
 

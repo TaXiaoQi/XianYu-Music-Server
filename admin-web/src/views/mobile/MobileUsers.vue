@@ -2,8 +2,8 @@
   <div class="mobile-page">
     <div class="mobile-card mobile-toolbar">
       <div class="mobile-search-row">
-        <input v-model="keyword" class="mobile-input" placeholder="搜索昵称 / 弦予号 / 邮箱" @keyup.enter="loadList" />
-        <button class="mobile-btn primary" @click="loadList">搜索</button>
+        <input v-model="keyword" class="mobile-input" placeholder="搜索昵称 / 弦予号 / 邮箱" @keyup.enter="doSearch" />
+        <button class="mobile-btn primary" @click="doSearch">搜索</button>
       </div>
       <div class="mobile-toolbar-row">
         <button class="mobile-btn" @click="toggleAdd">{{ openAdd ? '收起新增' : '新增用户' }}</button>
@@ -100,6 +100,11 @@
           <button class="mobile-op-btn" @click="openActionMenu(u)">操作</button>
         </div>
       </div>
+    </div>
+    <div v-if="!loading && totalPages > 1" class="mobile-pager">
+      <button class="mobile-btn" :disabled="page <= 1" @click="goPage(page - 1)">上一页</button>
+      <span>第 {{ page }} / {{ totalPages }} 页（共 {{ total }} 人）</span>
+      <button class="mobile-btn" :disabled="page >= totalPages" @click="goPage(page + 1)">下一页</button>
     </div>
     <!-- 插件查看弹窗 -->
     <Transition name="mobile-fade" @before-leave="removeBackdropBlur">
@@ -358,7 +363,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { adminApi, showToast } from '@/api/client'
 import { mobileConfirm, mobilePrompt, mobileActionMenu, mobileInfo, removeBackdropBlur } from '@/utils/mobileDialog'
 import { fmtDateTime } from '@/utils/time'
@@ -399,7 +404,22 @@ function openAvatarPreview(url: string) {
 const isBatchMode = ref(false)
 const selected = ref<Set<number>>(new Set())
 const selectedCount = computed(() => selected.value.size)
-const isAllSelected = computed(() => selected.value.size === list.value.length && list.value.length > 0)
+const isAllSelected = computed(() => list.value.length > 0 && list.value.every(u => selected.value.has(u.id)))
+
+// 翻页/搜索后剔除已不在当前页的选中项，避免批量操作误伤隐藏用户
+watch(list, (rows: any[]) => {
+  if (selected.value.size === 0) return
+  const visible = new Set(rows.map((u: any) => u.id))
+  let changed = false
+  for (const id of Array.from(selected.value)) {
+    if (!visible.has(id)) { selected.value.delete(id); changed = true }
+  }
+  if (changed) selected.value = new Set(selected.value)
+})
+function visibleSelectedIds(): number[] {
+  const visible = new Set(list.value.map(u => u.id))
+  return Array.from(selected.value).filter(id => visible.has(id))
+}
 
 function enterBatchMode() {
   isBatchMode.value = true
@@ -424,22 +444,23 @@ function toggleSelectAll() {
   }
 }
 async function batchToggleSelected(status: number) {
-  if (selected.value.size === 0) {
+  const ids = visibleSelectedIds()
+  if (ids.length === 0) {
     showToast('请先选择要操作的用户', 'error')
     return
   }
   const label = status === 1 ? '启用' : '禁用'
   let reason = ''
   if (status !== 1) {
-    const input = await mobilePrompt(`请输入对选中的 ${selected.value.size} 个用户执行禁用的原因`, '')
+    const input = await mobilePrompt(`请输入对选中的 ${ids.length} 个用户执行禁用的原因`, '')
     if (input === null) return
     reason = input.trim()
     if (!reason) return showToast('封禁原因不能为空')
   }
-  if (!(await mobileConfirm(`确定${label}选中的 ${selected.value.size} 个用户吗？`))) return
+  if (!(await mobileConfirm(`确定${label}选中的 ${ids.length} 个用户吗？`))) return
   let successCount = 0
   let errorCount = 0
-  for (const userId of selected.value) {
+  for (const userId of ids) {
     const res = await adminApi('toggle_user_status', { id: userId, status, reason })
     if (res.code === 200) {
       const user = list.value.find(u => u.id === userId)
@@ -478,14 +499,15 @@ async function batchBanDevice() {
   isBatchMode.value = false
 }
 async function batchDeleteSelected() {
-  if (selected.value.size === 0) {
+  const ids = visibleSelectedIds()
+  if (ids.length === 0) {
     showToast('请先选择要删除的用户', 'error')
     return
   }
-  if (!(await mobileConfirm(`确认删除选中的 ${selected.value.size} 个用户？此操作不可撤销`))) return
+  if (!(await mobileConfirm(`确认删除选中的 ${ids.length} 个用户？此操作不可撤销`))) return
   let successCount = 0
   let errorCount = 0
-  for (const userId of selected.value) {
+  for (const userId of ids) {
     const res = await adminApi('delete_user', { id: userId })
     if (res.code === 200) {
       successCount++
@@ -496,14 +518,39 @@ async function batchDeleteSelected() {
   showToast(`批量删除完成：成功 ${successCount}，失败 ${errorCount}`, successCount > 0 ? 'success' : 'error')
   selected.value.clear()
   isBatchMode.value = false
+  page.value = 1
   loadList()
 }
 
+const page = ref(1)
+const totalPages = ref(1)
+const total = ref(0)
+function doSearch() {
+  page.value = 1
+  loadList()
+}
+function goPage(p: number) {
+  if (p < 1 || p > totalPages.value || p === page.value) return
+  page.value = p
+  loadList()
+}
 async function loadList() {
   loading.value = true
-  const res = await adminApi<any>('get_users', { page: 1, page_size: 30, keyword: keyword.value })
-  list.value = res.code === 200 && res.data ? (res.data.list || []) : []
-  if (res.code !== 200) showToast(res.msg || '加载用户失败')
+  const res = await adminApi<any>('get_users', { page: page.value, page_size: 30, keyword: keyword.value })
+  if (res.code === 200 && res.data) {
+    list.value = res.data.list || []
+    total.value = Number(res.data.total) || 0
+    totalPages.value = Math.max(1, Number(res.data.total_pages) || 1)
+    // 删除/筛选后当前页超出总页数时回退到最后一页
+    if (page.value > totalPages.value && totalPages.value >= 1) {
+      page.value = totalPages.value
+      loading.value = false
+      return loadList()
+    }
+  } else {
+    list.value = []
+    showToast(res.msg || '加载用户失败')
+  }
   loading.value = false
   loadUserStats()
 }
@@ -572,7 +619,7 @@ async function toggleUser(u: any) {
     if (!reason) return showToast('封禁原因不能为空')
   }
   const res = await adminApi('toggle_user_status', { id: u.id, status, reason })
-  if (res.code === 200) { u.status = status; u.ban_reason = status ? '' : reason; showToast(status ? '已启用' : '已禁用', 'success') } else showToast(res.msg || '操作失败')
+  if (res.code === 200) { u.status = status; u.ban_reason = status ? '' : reason; showToast(status ? '已启用' : '已禁用', 'success'); loadUserStats() } else showToast(res.msg || '操作失败')
 }
 async function changeCiyuanxi(u: any) {
   const input = await mobilePrompt(`请输入 ${u.nickname || u.username} 的新弦予号`, u.ciyuanxi_id || '')
@@ -594,14 +641,14 @@ async function resetDuration(u: any) {
   if (reason === null) return
   if (!reason.trim()) { showToast('请填写清除原因'); return }
   if (!(await mobileConfirm(`确认重置 ${u.nickname || u.username} 的听歌时长？`))) return
-  const res = await adminApi('reset_listen_duration', { user_id: u.id, reason: reason.trim() })
+  const res = await adminApi('reset_listen_duration', { user_id: u.id, ciyuanxi_id: u.ciyuanxi_id || '', reason: reason.trim() })
   if (res.code === 200) showToast('已重置', 'success'); else showToast(res.msg || '重置失败')
 }
 async function changeEmail(u: any) {
   const email = await mobilePrompt(`请输入 ${u.nickname || u.username} 的新邮箱，留空可解除绑定`, u.email || '')
   if (email === null) return
-  const res = await adminApi('change_user_email', { user_id: u.id, email: email.trim() })
-  if (res.code === 200) { u.email = email.trim(); showToast('邮箱已更新', 'success') } else showToast(res.msg || '更新失败')
+  const res = await adminApi('change_user_email', { user_id: u.id, new_email: email.trim() })
+  if (res.code === 200) { u.email = email.trim(); u.email_verified = 0; showToast('邮箱已更新', 'success') } else showToast(res.msg || '更新失败')
 }
 async function resetPassword(u: any) {
   const input = await mobilePrompt(`请输入 ${u.nickname || u.username} 的新密码（至少 6 位）`, '')
@@ -767,7 +814,7 @@ async function unbanUserDevice(deviceId: string) {
 async function deleteAvatar(u: any) {
   if (!(await mobileConfirm(`确认删除 ${u.nickname || u.username} 的头像？`))) return
   const res = await adminApi('delete_user_avatar', { user_id: u.id })
-  if (res.code === 200) showToast('头像已删除', 'success'); else showToast(res.msg || '删除失败')
+  if (res.code === 200) { u.avatar_url = ''; showToast('头像已删除', 'success') } else showToast(res.msg || '删除失败')
 }
 async function deleteEmptyFavorites() {
   if (!(await mobileConfirm('确认清理所有空收藏歌单？'))) return
@@ -782,6 +829,15 @@ async function deleteUser(u: any) {
 onMounted(loadList)
 </script>
 <style scoped>
+.mobile-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 14px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
 .user-expand-wrap.mobile-card { padding: 0; }
 .user-expand-inner {
   display: flex;

@@ -84,7 +84,11 @@ export function webConfirm(message: string, options: WebConfirmOptions = {}): Pr
     const cancelBtn = dialog.querySelector('.cancel') as HTMLButtonElement
     const confirmBtn = dialog.querySelector('.confirm') as HTMLButtonElement
 
+    let settled = false
     const done = (result: boolean) => {
+      if (settled) return
+      settled = true
+      document.removeEventListener('keydown', onKey)
       closeDialog(overlay)
       resolve(result)
     }
@@ -93,13 +97,8 @@ export function webConfirm(message: string, options: WebConfirmOptions = {}): Pr
     confirmBtn.onclick = () => done(true)
     document.addEventListener('keydown', onKey)
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') {
-        document.removeEventListener('keydown', onKey)
-        done(false)
-      } else if (e.key === 'Enter') {
-        document.removeEventListener('keydown', onKey)
-        done(true)
-      }
+      if (e.key === 'Escape') done(false)
+      else if (e.key === 'Enter') done(true)
     }
 
     animateIn(overlay, dialog)
@@ -136,7 +135,11 @@ export function webPrompt(message: string, defaultValue = '', options: WebPrompt
     const cancelBtn = dialog.querySelector('.cancel') as HTMLButtonElement
     const confirmBtn = dialog.querySelector('.confirm') as HTMLButtonElement
 
+    let settled = false
     const done = (result: string | null) => {
+      if (settled) return
+      settled = true
+      document.removeEventListener('keydown', onKey)
       closeDialog(overlay)
       resolve(result)
     }
@@ -148,10 +151,7 @@ export function webPrompt(message: string, defaultValue = '', options: WebPrompt
     })
     document.addEventListener('keydown', onKey)
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') {
-        document.removeEventListener('keydown', onKey)
-        done(null)
-      }
+      if (e.key === 'Escape') done(null)
     }
 
     animateIn(overlay, dialog)
@@ -182,7 +182,11 @@ export function webInfo(message: string, options: { title?: string; confirmText?
     `
 
     const confirmBtn = dialog.querySelector('.confirm') as HTMLButtonElement
+    let settled = false
     const done = () => {
+      if (settled) return
+      settled = true
+      document.removeEventListener('keydown', onKey)
       closeDialog(overlay)
       resolve()
     }
@@ -190,10 +194,7 @@ export function webInfo(message: string, options: { title?: string; confirmText?
     confirmBtn.onclick = done
     document.addEventListener('keydown', onKey)
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape' || e.key === 'Enter') {
-        document.removeEventListener('keydown', onKey)
-        done()
-      }
+      if (e.key === 'Escape' || e.key === 'Enter') done()
     }
 
     animateIn(overlay, dialog)
@@ -241,7 +242,11 @@ export function webActionMenu(title: string, actions: WebAction[]): Promise<stri
     const cancelBtn = dialog.querySelector('.cancel') as HTMLButtonElement
     const actionBtns = dialog.querySelectorAll('.web-dialog-actions-list .action')
 
+    let settled = false
     const done = (result: string | null) => {
+      if (settled) return
+      settled = true
+      document.removeEventListener('keydown', onKey)
       closeDialog(overlay)
       resolve(result)
     }
@@ -252,10 +257,7 @@ export function webActionMenu(title: string, actions: WebAction[]): Promise<stri
     })
     document.addEventListener('keydown', onKey)
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') {
-        document.removeEventListener('keydown', onKey)
-        done(null)
-      }
+      if (e.key === 'Escape') done(null)
     }
 
     animateIn(overlay, dialog)

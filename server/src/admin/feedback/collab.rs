@@ -12,7 +12,7 @@ pub async fn claim_feedback(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Res
         return err(400, "参数错误");
     }
     let cur = sqlx::query_as::<_, (String, String, String)>(
-        "SELECT status, COALESCE(assignee, ''), COALESCE(title, '') FROM user_feedback WHERE id = ?",
+        "SELECT status, COALESCE(assignee, ''), COALESCE(title, '') FROM user_feedback WHERE id = ? AND deleted_at IS NULL",
     )
     .bind(id)
     .fetch_optional(pool)
@@ -24,7 +24,7 @@ pub async fn claim_feedback(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Res
     };
     let upd = sqlx::query(
         "UPDATE user_feedback SET status = 'processing', assignee = ?, replied_by = ?, replied_at = NOW(), claimed_at = NOW(), collaborators = '', completed_by = '', updated_at = NOW()
-         WHERE id = ? AND (status = 'pending' OR (status = 'processing' AND assignee != ?))",
+         WHERE id = ? AND deleted_at IS NULL AND (status = 'pending' OR (status = 'processing' AND assignee != ?))",
     )
     .bind(&ctx.username)
     .bind(&ctx.username)
@@ -62,7 +62,7 @@ pub async fn abandon_feedback(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> R
         return err(400, "参数错误");
     }
     let cur = sqlx::query_as::<_, (String, String, String, String)>(
-        "SELECT status, COALESCE(assignee, ''), COALESCE(collaborators, ''), COALESCE(completed_by, '') FROM user_feedback WHERE id = ?",
+        "SELECT status, COALESCE(assignee, ''), COALESCE(collaborators, ''), COALESCE(completed_by, '') FROM user_feedback WHERE id = ? AND deleted_at IS NULL",
     )
     .bind(id)
     .fetch_optional(pool)
@@ -90,7 +90,7 @@ pub async fn abandon_feedback(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> R
     if is_assignee {
         if collabs.is_empty() {
             let upd = sqlx::query(
-                "UPDATE user_feedback SET status = 'pending', assignee = '', replied_by = '', replied_at = NULL, claimed_at = NULL, collaborators = '', completed_by = '', updated_at = NOW() WHERE id = ? AND status = 'processing'",
+                "UPDATE user_feedback SET status = 'pending', assignee = '', replied_by = '', replied_at = NULL, claimed_at = NULL, collaborators = '', completed_by = '', updated_at = NOW() WHERE id = ? AND status = 'processing' AND deleted_at IS NULL",
             )
             .bind(id)
             .execute(pool)
@@ -109,7 +109,7 @@ pub async fn abandon_feedback(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> R
             let new_assignee = collabs.remove(0);
             let new_collab_json = json!(collabs).to_string();
             let upd = sqlx::query(
-                "UPDATE user_feedback SET assignee = ?, collaborators = ?, completed_by = ?, updated_at = NOW() WHERE id = ? AND status = 'processing'",
+                "UPDATE user_feedback SET assignee = ?, collaborators = ?, completed_by = ?, updated_at = NOW() WHERE id = ? AND status = 'processing' AND deleted_at IS NULL",
             )
             .bind(&new_assignee)
             .bind(&new_collab_json)
@@ -129,7 +129,7 @@ pub async fn abandon_feedback(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> R
         collabs.retain(|c| c != &ctx.username);
         let new_collab_json = json!(collabs).to_string();
         let upd = sqlx::query(
-            "UPDATE user_feedback SET collaborators = ?, completed_by = ?, updated_at = NOW() WHERE id = ? AND status = 'processing'",
+            "UPDATE user_feedback SET collaborators = ?, completed_by = ?, updated_at = NOW() WHERE id = ? AND status = 'processing' AND deleted_at IS NULL",
         )
         .bind(&new_collab_json)
         .bind(&new_completed_json)
@@ -153,7 +153,7 @@ pub async fn add_collaborator(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> R
         return err(400, "参数错误");
     }
     let cur = sqlx::query_as::<_, (String, String, String, String)>(
-        "SELECT status, COALESCE(assignee, ''), COALESCE(collaborators, ''), COALESCE(title, '') FROM user_feedback WHERE id = ?",
+        "SELECT status, COALESCE(assignee, ''), COALESCE(collaborators, ''), COALESCE(title, '') FROM user_feedback WHERE id = ? AND deleted_at IS NULL",
     )
     .bind(id)
     .fetch_optional(pool)
@@ -176,14 +176,17 @@ pub async fn add_collaborator(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> R
     if collabs.iter().any(|c| c == &ctx.username) {
         return err(409, "您已参与该反馈的协同");
     }
-    let pending: i64 = sqlx::query_scalar(
+    let pending: i64 = match sqlx::query_scalar(
         "SELECT COUNT(*) FROM feedback_collab_requests WHERE feedback_id = ? AND requester = ? AND status = 'pending'",
     )
     .bind(id)
     .bind(&ctx.username)
     .fetch_one(pool)
     .await
-    .unwrap_or(0);
+    {
+        Ok(v) => v,
+        Err(_) => return err(500, "服务器错误"),
+    };
     if pending > 0 {
         return err(409, "您的协同请求正在等待认领人确认");
     }
@@ -206,8 +209,15 @@ pub async fn add_collaborator(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> R
 }
 
 pub async fn poll_collab_requests(_body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Response {
+    // 只返回仍有效的请求：反馈未删除、仍在处理中且认领人未变更，避免过期请求每轮重复弹窗
     let rows = sqlx::query(
-        "SELECT id, feedback_id, feedback_title, requester, created_at FROM feedback_collab_requests WHERE assignee = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 50",
+        "SELECT r.id, r.feedback_id, r.feedback_title, r.requester, r.created_at \
+         FROM feedback_collab_requests r \
+         INNER JOIN user_feedback f ON f.id = r.feedback_id \
+         WHERE r.assignee = ? AND r.status = 'pending' \
+           AND f.deleted_at IS NULL AND f.status = 'processing' \
+           AND COALESCE(f.assignee, '') = r.assignee \
+         ORDER BY r.created_at DESC LIMIT 50",
     )
     .bind(&ctx.username)
     .fetch_all(pool)
@@ -246,16 +256,21 @@ pub async fn respond_collab_request(body: &str, ctx: &AdminCtx, pool: &MySqlPool
         return err(409, "该请求已处理");
     }
     if approve {
-        let cur2 = sqlx::query_as::<_, (String, String)>(
-            "SELECT COALESCE(collaborators, ''), COALESCE(assignee, '') FROM user_feedback WHERE id = ?",
+        let cur2 = sqlx::query_as::<_, (String, String, String)>(
+            "SELECT COALESCE(collaborators, ''), COALESCE(assignee, ''), status FROM user_feedback WHERE id = ? AND deleted_at IS NULL",
         )
         .bind(feedback_id)
         .fetch_optional(pool)
         .await;
         match cur2 {
-            Ok(Some((collab_json, fb_assignee))) => {
-                if fb_assignee != ctx.username {
-                    return err(409, "该反馈的认领人已变更，请刷新后重试");
+            Ok(Some((collab_json, fb_assignee, fb_status))) => {
+                if fb_assignee != ctx.username || fb_status != "processing" {
+                    // 过期请求直接置为 expired，避免发起方轮询反复看到
+                    let _ = sqlx::query("UPDATE feedback_collab_requests SET status = 'expired', responded_at = NOW() WHERE id = ? AND status = 'pending'")
+                        .bind(request_id)
+                        .execute(pool)
+                        .await;
+                    return err(409, "该反馈的认领人或状态已变更，请刷新后重试");
                 }
                 let mut collabs = parse_collaborators(Some(&collab_json));
                 if !collabs.iter().any(|c| c == &requester) {
@@ -280,7 +295,13 @@ pub async fn respond_collab_request(body: &str, ctx: &AdminCtx, pool: &MySqlPool
                 )
                 .await;
             }
-            Ok(None) => return err(404, "反馈不存在"),
+            Ok(None) => {
+                let _ = sqlx::query("UPDATE feedback_collab_requests SET status = 'expired', responded_at = NOW() WHERE id = ? AND status = 'pending'")
+                    .bind(request_id)
+                    .execute(pool)
+                    .await;
+                return err(404, "反馈不存在");
+            }
             Err(_) => return err(500, "服务器错误"),
         }
     } else {
@@ -369,11 +390,16 @@ pub async fn collaborator_complete(body: &str, ctx: &AdminCtx, pool: &MySqlPool)
     if note.chars().count() > 1000 {
         return err(400, "完成说明不能超过 1000 字");
     }
+    // 事务 + 行锁：避免多人同时完成时读改写覆盖 completed_by 或双方都判断未全部完成
+    let mut tx = match pool.begin().await {
+        Ok(t) => t,
+        Err(_) => return err(500, "服务器错误"),
+    };
     let cur = sqlx::query_as::<_, (String, String, String, String, String)>(
-        "SELECT status, COALESCE(assignee, ''), COALESCE(collaborators, ''), COALESCE(completed_by, ''), COALESCE(title, '') FROM user_feedback WHERE id = ?",
+        "SELECT status, COALESCE(assignee, ''), COALESCE(collaborators, ''), COALESCE(completed_by, ''), COALESCE(title, '') FROM user_feedback WHERE id = ? AND deleted_at IS NULL FOR UPDATE",
     )
     .bind(id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await;
     let (status_val, assignee, collab_json, completed_json, title) = match cur {
         Ok(Some(v)) => v,
@@ -393,7 +419,10 @@ pub async fn collaborator_complete(body: &str, ctx: &AdminCtx, pool: &MySqlPool)
     if completed.iter().any(|v| v.get("admin").and_then(|a| a.as_str()).unwrap_or("") == ctx.username) {
         return err(409, "您已完成确认，请等待其他参与人");
     }
-    completed.push(json!({ "admin": ctx.username, "note": note }));
+    // 校验通过后再保存本次参与人的附件，并与说明一起记入 completed_by，最终汇总全部参与人的附件
+    let images_json = save_admin_resolve_attachments(&data, ctx);
+    let images_arr: Vec<String> = serde_json::from_str(&images_json).unwrap_or_default();
+    completed.push(json!({ "admin": ctx.username, "note": note, "images": images_arr }));
     let all_participants = participants(&assignee, &collabs);
     let total = all_participants.len().max(1);
     let done = completed.len();
@@ -404,7 +433,19 @@ pub async fn collaborator_complete(body: &str, ctx: &AdminCtx, pool: &MySqlPool)
             .filter_map(|v| v.get("note").and_then(|n| n.as_str()))
             .collect::<Vec<_>>()
             .join("\n");
-        let resolve_images_json = save_admin_resolve_images(&data, ctx);
+        let mut all_images: Vec<String> = Vec::new();
+        for v in &completed {
+            if let Some(arr) = v.get("images").and_then(|i| i.as_array()) {
+                for u in arr {
+                    if let Some(s) = u.as_str() {
+                        if !all_images.iter().any(|x| x == s) {
+                            all_images.push(s.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        let resolve_images_json = json!(all_images).to_string();
         let new_completed_json = json!(completed).to_string();
         let upd = sqlx::query(
             "UPDATE user_feedback SET status = 'resolved', resolve_note = ?, resolve_images = ?, replied_by = ?, replied_at = NOW(), resolved_at = NOW(), completed_by = ?, notified_at = NULL, updated_at = NOW() WHERE id = ? AND status = 'processing'",
@@ -414,12 +455,15 @@ pub async fn collaborator_complete(body: &str, ctx: &AdminCtx, pool: &MySqlPool)
         .bind(&ctx.username)
         .bind(&new_completed_json)
         .bind(id)
-        .execute(pool)
+        .execute(&mut *tx)
         .await;
         match upd {
             Ok(r) => {
                 if r.rows_affected() == 0 {
                     return err(409, "该反馈不是处理中状态，无法完成，请刷新后重试");
+                }
+                if tx.commit().await.is_err() {
+                    return err(500, "服务器错误");
                 }
                 for p in &all_participants {
                     if p == &ctx.username {
@@ -447,13 +491,17 @@ pub async fn collaborator_complete(body: &str, ctx: &AdminCtx, pool: &MySqlPool)
         )
         .bind(&new_completed_json)
         .bind(id)
-        .execute(pool)
+        .execute(&mut *tx)
         .await;
         match upd {
-            Ok(_) => {
+            Ok(r) if r.rows_affected() > 0 => {
+                if tx.commit().await.is_err() {
+                    return err(500, "服务器错误");
+                }
                 log_operation(pool, ctx, "确认协同完成", &format!("id={}", id), &format!("完成进度 {}/{}", done, total)).await;
                 ok("已确认完成，等待其他参与人", json!({ "id": id, "status": "processing", "completed": done, "total": total, "resolved": false }))
             }
+            Ok(_) => err(409, "该反馈不是处理中状态，无法完成，请刷新后重试"),
             Err(_) => err(500, "服务器错误"),
         }
     }
