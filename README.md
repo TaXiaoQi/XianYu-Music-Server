@@ -910,4 +910,4 @@ systemctl start xianyu
 
 ## 许可
 
-本项目基于弦予源码可见协议（XianYu Source-Available License，XSAL）1.1 授权发布，SPDX 标识：`LicenseRef-XSAL-1.1`，完整协议文本见 [LICENSE](LICENSE)。允许个人非商业自编译、修改、服务端自部署及小范围非商业分发，禁止商业使用。
+本项目基于弦予源码可见协议（XianYu Source-Available License，XSAL）1.2 授权发布，SPDX 标识：`LicenseRef-XSAL-1.2`，完整协议文本见 [LICENSE](LICENSE)。允许个人非商业自编译、修改、服务端自部署及累计不超过 500 人的小范围非商业分发，禁止商业使用。
