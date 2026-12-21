@@ -295,6 +295,10 @@ pub async fn delete_account(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Respon
         .bind(&ciyuanxi_id)
         .execute(pool)
         .await;
+    let _ = sqlx::query("DELETE FROM recommend_events WHERE ciyuanxi_id = ?")
+        .bind(&ciyuanxi_id)
+        .execute(pool)
+        .await;
     let _ = sqlx::query("DELETE FROM admin_app_login_log WHERE admin_id = ?")
         .bind(user_id)
         .execute(pool)

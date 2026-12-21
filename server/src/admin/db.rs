@@ -245,6 +245,20 @@ pub async fn list_data_groups(_body: &str, _ctx: &AdminCtx, pool: &MySqlPool) ->
         "播放记录与每日推荐喜欢/不喜欢反馈",
         sum_counts(pool, &["play_history", "daily_like", "daily_dislike"]).await,
     );
+    push(
+        "推荐系统",
+        "recommend_events",
+        "推荐行为与指标",
+        "日推曝光/点击/播放/完播/跳过/收藏/不喜欢事件与日聚合指标",
+        sum_counts(pool, &["recommend_events", "recommend_metrics_daily"]).await,
+    );
+    push(
+        "推荐系统",
+        "recommend_catalog",
+        "歌曲目录与候选池",
+        "统一歌曲元数据、来源别名与热点/新鲜候选池",
+        sum_counts(pool, &["song_catalog", "song_aliases", "recommend_candidate_pool"]).await,
+    );
     push("统计与日志", "errors", "客户端错误日志", "客户端上报的运行错误记录", sum_counts(pool, &["error_log"]).await);
     push(
         "统计与日志",
@@ -298,6 +312,8 @@ fn group_parts(key: &str) -> Option<Vec<(&'static str, &'static str)>> {
         "nicknames" => Some(vec![("改名待审", "user_nickname_pending"), ("改名通知", "nickname_change_notices")]),
         "listen_stats" => Some(vec![("每日听歌统计", "listen_daily_stats")]),
         "play_history" => Some(vec![("播放记录", "play_history"), ("每日喜欢", "daily_like"), ("每日不喜欢", "daily_dislike")]),
+        "recommend_events" => Some(vec![("推荐行为流水", "recommend_events"), ("推荐日指标", "recommend_metrics_daily")]),
+        "recommend_catalog" => Some(vec![("歌曲目录", "song_catalog"), ("来源别名", "song_aliases"), ("候选池", "recommend_candidate_pool")]),
         "feedback" => Some(vec![("意见反馈", "user_feedback"), ("协作请求", "feedback_collab_requests"), ("管理员通知", "feedback_admin_notifications")]),
         "beta_testers" => Some(vec![("内测申请", "beta_testers")]),
         "tokens" => Some(vec![("登录令牌", "user_tokens")]),
@@ -530,6 +546,12 @@ pub async fn clear_data_group(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> R
         }
         "play_history" => {
             cleared = del_table(pool, "play_history").await + del_table(pool, "daily_like").await + del_table(pool, "daily_dislike").await;
+        }
+        "recommend_events" => {
+            cleared = del_table(pool, "recommend_events").await + del_table(pool, "recommend_metrics_daily").await;
+        }
+        "recommend_catalog" => {
+            cleared = del_table(pool, "song_catalog").await + del_table(pool, "song_aliases").await + del_table(pool, "recommend_candidate_pool").await;
         }
         "feedback" => {
             cleared = del_table(pool, "user_feedback").await
