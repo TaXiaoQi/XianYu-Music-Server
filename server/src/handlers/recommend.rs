@@ -56,6 +56,167 @@ fn cache_remove(ciyuanxi_id: &str) {
     }
 }
 
+/// 每日推荐画像快照（近 90 天播放 + 收藏/歌单喜欢 + 不喜欢），
+/// `get_daily_recommend` 与 `score_daily_recommend` 共用同一套取数口径。
+#[derive(Clone, Debug, Default)]
+pub struct DailyProfile {
+    pub top_artists: Vec<(String, i64)>,
+    pub top_songs: Vec<(String, String, i64)>,
+    pub total_plays: i64,
+    pub active_days: i64,
+    pub exclusions: Vec<DslExclusionSong>,
+}
+
+pub async fn load_daily_profile(pool: &MySqlPool, ciyuanxi_id: &str) -> DailyProfile {
+    let artist_rows = sqlx::query(
+        "SELECT singer, COUNT(*) AS c FROM play_history \
+         WHERE ciyuanxi_id = ? AND singer <> '' \
+         AND played_at >= (NOW() + INTERVAL 8 HOUR) - INTERVAL ? DAY \
+         GROUP BY singer ORDER BY c DESC LIMIT 15",
+    )
+    .bind(ciyuanxi_id)
+    .bind(PROFILE_WINDOW_DAYS)
+    .fetch_all(pool)
+    .await;
+
+    let top_artists: Vec<(String, i64)> = artist_rows
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|r| {
+            let singer: String = r.try_get("singer").unwrap_or_default();
+            let c: i64 = r.try_get("c").unwrap_or(0);
+            if singer.is_empty() { None } else { Some((singer, c)) }
+        })
+        .collect();
+
+    let song_rows = sqlx::query(
+        "SELECT song_name, singer, COUNT(*) AS c FROM play_history \
+         WHERE ciyuanxi_id = ? AND song_name <> '' \
+         AND played_at >= (NOW() + INTERVAL 8 HOUR) - INTERVAL ? DAY \
+         GROUP BY song_name, singer ORDER BY c DESC LIMIT 15",
+    )
+    .bind(ciyuanxi_id)
+    .bind(PROFILE_WINDOW_DAYS)
+    .fetch_all(pool)
+    .await;
+
+    let top_songs: Vec<(String, String, i64)> = song_rows
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|r| {
+            let name: String = r.try_get("song_name").unwrap_or_default();
+            let singer: String = r.try_get("singer").unwrap_or_default();
+            let c: i64 = r.try_get("c").unwrap_or(0);
+            if name.is_empty() { None } else { Some((name, singer, c)) }
+        })
+        .collect();
+
+    let like_artist_rows = sqlx::query(
+        "SELECT singer, COUNT(*) AS c FROM daily_like \
+         WHERE ciyuanxi_id = ? AND singer <> '' \
+         AND created_at >= (NOW() + INTERVAL 8 HOUR) - INTERVAL ? DAY \
+         GROUP BY singer",
+    )
+    .bind(ciyuanxi_id)
+    .bind(PROFILE_WINDOW_DAYS)
+    .fetch_all(pool)
+    .await;
+    let like_artists: Vec<(String, i64)> = like_artist_rows
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|r| {
+            let singer: String = r.try_get("singer").unwrap_or_default();
+            let c: i64 = r.try_get("c").unwrap_or(0);
+            if singer.is_empty() { None } else { Some((singer, c)) }
+        })
+        .collect();
+    let top_artists = merge_artist_scores(&top_artists, &like_artists);
+
+    let like_song_rows = sqlx::query(
+        "SELECT song_name, singer, COUNT(*) AS c FROM daily_like \
+         WHERE ciyuanxi_id = ? AND song_name <> '' \
+         AND created_at >= (NOW() + INTERVAL 8 HOUR) - INTERVAL ? DAY \
+         GROUP BY song_name, singer",
+    )
+    .bind(ciyuanxi_id)
+    .bind(PROFILE_WINDOW_DAYS)
+    .fetch_all(pool)
+    .await;
+    let like_songs: Vec<(String, String, i64)> = like_song_rows
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|r| {
+            let name: String = r.try_get("song_name").unwrap_or_default();
+            let singer: String = r.try_get("singer").unwrap_or_default();
+            let c: i64 = r.try_get("c").unwrap_or(0);
+            if name.is_empty() { None } else { Some((name, singer, c)) }
+        })
+        .collect();
+    let top_songs = merge_song_scores(&top_songs, &like_songs);
+
+    let overview = sqlx::query(
+        "SELECT COUNT(*) AS total, COUNT(DISTINCT DATE(played_at)) AS days FROM play_history \
+         WHERE ciyuanxi_id = ? \
+         AND played_at >= (NOW() + INTERVAL 8 HOUR) - INTERVAL ? DAY",
+    )
+    .bind(ciyuanxi_id)
+    .bind(PROFILE_WINDOW_DAYS)
+    .fetch_optional(pool)
+    .await;
+    let (total_plays, active_days) = match overview {
+        Ok(Some(r)) => (
+            r.try_get::<i64, _>("total").unwrap_or(0),
+            r.try_get::<i64, _>("days").unwrap_or(0),
+        ),
+        _ => (0, 0),
+    };
+
+    let exclude_rows = sqlx::query(
+        "SELECT song_name, singer FROM play_history \
+         WHERE ciyuanxi_id = ? AND song_name <> '' \
+         AND played_at >= (NOW() + INTERVAL 8 HOUR) - INTERVAL ? DAY \
+         ORDER BY played_at DESC LIMIT 300",
+    )
+    .bind(ciyuanxi_id)
+    .bind(EXCLUDE_WINDOW_DAYS)
+    .fetch_all(pool)
+    .await;
+    let mut exclusions: Vec<DslExclusionSong> = exclude_rows
+        .unwrap_or_default()
+        .iter()
+        .map(|r| DslExclusionSong {
+            title: r.try_get::<String, _>("song_name").unwrap_or_default(),
+            artist: r.try_get::<String, _>("singer").unwrap_or_default(),
+        })
+        .collect();
+
+    let dislike_rows = sqlx::query(
+        "SELECT song_name, singer FROM daily_dislike \
+         WHERE ciyuanxi_id = ? AND song_name <> '' \
+         AND created_at >= (NOW() + INTERVAL 8 HOUR) - INTERVAL ? DAY",
+    )
+    .bind(ciyuanxi_id)
+    .bind(PROFILE_WINDOW_DAYS)
+    .fetch_all(pool)
+    .await;
+    for r in dislike_rows.unwrap_or_default() {
+        let name: String = r.try_get("song_name").unwrap_or_default();
+        let singer: String = r.try_get("singer").unwrap_or_default();
+        if name.is_empty() {
+            continue;
+        }
+        exclusions.push(DslExclusionSong { title: name, artist: singer });
+    }
+
+    DailyProfile {
+        top_artists,
+        top_songs,
+        total_plays,
+        active_days,
+        exclusions,
+    }
+}
+
 pub async fn get_daily_recommend(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Response {
     let data = parse_body(body);
     let ciyuanxi_id = str_of(&data, "ciyuanxi_id");
@@ -79,157 +240,15 @@ pub async fn get_daily_recommend(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> R
         return ctx.ok("ok", algo);
     }
 
-    let artist_rows = sqlx::query(
-        "SELECT singer, COUNT(*) AS c FROM play_history \
-         WHERE ciyuanxi_id = ? AND singer <> '' \
-         AND played_at >= (NOW() + INTERVAL 8 HOUR) - INTERVAL ? DAY \
-         GROUP BY singer ORDER BY c DESC LIMIT 15",
-    )
-    .bind(&ciyuanxi_id)
-    .bind(PROFILE_WINDOW_DAYS)
-    .fetch_all(pool)
-    .await;
-
-    let top_artists: Vec<(String, i64)> = artist_rows
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|r| {
-            let singer: String = r.try_get("singer").unwrap_or_default();
-            let c: i64 = r.try_get("c").unwrap_or(0);
-            if singer.is_empty() { None } else { Some((singer, c)) }
-        })
-        .collect();
-
-    let song_rows = sqlx::query(
-        "SELECT song_name, singer, COUNT(*) AS c FROM play_history \
-         WHERE ciyuanxi_id = ? AND song_name <> '' \
-         AND played_at >= (NOW() + INTERVAL 8 HOUR) - INTERVAL ? DAY \
-         GROUP BY song_name, singer ORDER BY c DESC LIMIT 15",
-    )
-    .bind(&ciyuanxi_id)
-    .bind(PROFILE_WINDOW_DAYS)
-    .fetch_all(pool)
-    .await;
-
-    let top_songs: Vec<(String, String, i64)> = song_rows
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|r| {
-            let name: String = r.try_get("song_name").unwrap_or_default();
-            let singer: String = r.try_get("singer").unwrap_or_default();
-            let c: i64 = r.try_get("c").unwrap_or(0);
-            if name.is_empty() { None } else { Some((name, singer, c)) }
-        })
-        .collect();
-
-    let like_artist_rows = sqlx::query(
-        "SELECT singer, COUNT(*) AS c FROM daily_like \
-         WHERE ciyuanxi_id = ? AND singer <> '' \
-         AND created_at >= (NOW() + INTERVAL 8 HOUR) - INTERVAL ? DAY \
-         GROUP BY singer",
-    )
-    .bind(&ciyuanxi_id)
-    .bind(PROFILE_WINDOW_DAYS)
-    .fetch_all(pool)
-    .await;
-    let like_artists: Vec<(String, i64)> = like_artist_rows
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|r| {
-            let singer: String = r.try_get("singer").unwrap_or_default();
-            let c: i64 = r.try_get("c").unwrap_or(0);
-            if singer.is_empty() { None } else { Some((singer, c)) }
-        })
-        .collect();
-    let top_artists = merge_artist_scores(&top_artists, &like_artists);
-
-    let like_song_rows = sqlx::query(
-        "SELECT song_name, singer, COUNT(*) AS c FROM daily_like \
-         WHERE ciyuanxi_id = ? AND song_name <> '' \
-         AND created_at >= (NOW() + INTERVAL 8 HOUR) - INTERVAL ? DAY \
-         GROUP BY song_name, singer",
-    )
-    .bind(&ciyuanxi_id)
-    .bind(PROFILE_WINDOW_DAYS)
-    .fetch_all(pool)
-    .await;
-    let like_songs: Vec<(String, String, i64)> = like_song_rows
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|r| {
-            let name: String = r.try_get("song_name").unwrap_or_default();
-            let singer: String = r.try_get("singer").unwrap_or_default();
-            let c: i64 = r.try_get("c").unwrap_or(0);
-            if name.is_empty() { None } else { Some((name, singer, c)) }
-        })
-        .collect();
-    let top_songs = merge_song_scores(&top_songs, &like_songs);
-
-    let overview = sqlx::query(
-        "SELECT COUNT(*) AS total, COUNT(DISTINCT DATE(played_at)) AS days FROM play_history \
-         WHERE ciyuanxi_id = ? \
-         AND played_at >= (NOW() + INTERVAL 8 HOUR) - INTERVAL ? DAY",
-    )
-    .bind(&ciyuanxi_id)
-    .bind(PROFILE_WINDOW_DAYS)
-    .fetch_optional(pool)
-    .await;
-    let (total_plays, active_days) = match overview {
-        Ok(Some(r)) => (
-            r.try_get::<i64, _>("total").unwrap_or(0),
-            r.try_get::<i64, _>("days").unwrap_or(0),
-        ),
-        _ => (0, 0),
-    };
-
-    let exclude_rows = sqlx::query(
-        "SELECT song_name, singer FROM play_history \
-         WHERE ciyuanxi_id = ? AND song_name <> '' \
-         AND played_at >= (NOW() + INTERVAL 8 HOUR) - INTERVAL ? DAY \
-         ORDER BY played_at DESC LIMIT 300",
-    )
-    .bind(&ciyuanxi_id)
-    .bind(EXCLUDE_WINDOW_DAYS)
-    .fetch_all(pool)
-    .await;
-    let exclusions: Vec<DslExclusionSong> = exclude_rows
-        .unwrap_or_default()
-        .iter()
-        .map(|r| DslExclusionSong {
-            title: r.try_get::<String, _>("song_name").unwrap_or_default(),
-            artist: r.try_get::<String, _>("singer").unwrap_or_default(),
-        })
-        .collect();
-
-    let dislike_rows = sqlx::query(
-        "SELECT song_name, singer FROM daily_dislike \
-         WHERE ciyuanxi_id = ? AND song_name <> '' \
-         AND created_at >= (NOW() + INTERVAL 8 HOUR) - INTERVAL ? DAY",
-    )
-    .bind(&ciyuanxi_id)
-    .bind(PROFILE_WINDOW_DAYS)
-    .fetch_all(pool)
-    .await;
-    let mut exclusions = exclusions;
-    for r in dislike_rows.unwrap_or_default() {
-        let name: String = r.try_get("song_name").unwrap_or_default();
-        let singer: String = r.try_get("singer").unwrap_or_default();
-        if name.is_empty() {
-            continue;
-        }
-        exclusions.push(DslExclusionSong { title: name, artist: singer });
-    }
-
-    // 组装段（原 289-376 行的种子/权重/查询池/策略/DSL 拼装）切 Core 纯函数：
-    // SQL 行集合已转为 (String, i64) / (String, String, i64) 元组切片传入。
+    let profile = load_daily_profile(pool, &ciyuanxi_id).await;
     let algo_dsl = build_algorithm(
         &ciyuanxi_id,
         &today,
-        &top_artists,
-        &top_songs,
-        total_plays,
-        active_days,
-        exclusions,
+        &profile.top_artists,
+        &profile.top_songs,
+        profile.total_plays,
+        profile.active_days,
+        profile.exclusions,
     );
     let algo = serde_json::to_value(&algo_dsl).expect("serialize daily recommend algo");
 
@@ -258,6 +277,7 @@ pub async fn report_daily_dislike(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> 
     .execute(pool)
     .await;
     cache_remove(&ciyuanxi_id);
+    crate::handlers::recommend_rank::cache_remove(&ciyuanxi_id);
     ctx.ok("ok", json!({}))
 }
 
@@ -300,6 +320,7 @@ pub async fn report_daily_like(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Res
         }
     }
     cache_remove(&ciyuanxi_id);
+    crate::handlers::recommend_rank::cache_remove(&ciyuanxi_id);
     ctx.ok("ok", json!({ "saved": saved }))
 }
 

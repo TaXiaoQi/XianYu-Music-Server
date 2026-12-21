@@ -205,6 +205,10 @@ async fn main() -> anyhow::Result<()> {
         tokio::spawn(async move {
             admin::commtool::ws_client_loop(ws_pool).await;
         });
+        let rec_pool = pool.clone();
+        tokio::spawn(async move {
+            handlers::recommend_rank::maintenance_loop(rec_pool).await;
+        });
     }
 
     axum::serve(

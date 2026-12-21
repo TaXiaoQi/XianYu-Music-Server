@@ -81,6 +81,10 @@ md5(x-timestamp + x-nonce + raw_body + api_secret)
 | action | 处理函数 | 说明 |
 |--------|----------|------|
 | `get_daily_recommend` | `recommend::get_daily_recommend` | 每日推荐算法下发（需登录，token 属主校验） |
+| `score_daily_recommend` | `recommend_rank::score_daily_recommend` | 服务端统一打分/去重/多样性重排（需登录，token 属主校验） |
+| `report_recommend_events` | `recommend_rank::report_recommend_events` | 日推行为事件上报（需登录，token 属主校验） |
+| `report_daily_like` | `recommend::report_daily_like` | 日推喜欢/收藏/加歌单反馈（需登录，token 属主校验） |
+| `report_daily_dislike` | `recommend::report_daily_dislike` | 日推不喜欢反馈（需登录，token 属主校验） |
 
 #### `get_daily_recommend` 说明
 
@@ -88,6 +92,20 @@ md5(x-timestamp + x-nonce + raw_body + api_secret)
 - 服务端基于账号近 90 天播放历史（`play_history`）聚合画像（常听歌手/歌曲/收听规模），决策推荐策略权重并下发"算法 DSL"：策略列表（`artist_search` / `song_search` / `keyword_search` + 权重 + 查询词 + 推荐理由）、排除项（近 14 天听过的歌）、每日种子与目标数量。
 - 客户端在本机调用已安装的音源插件按策略执行搜索，过滤排除项、按权重打分去重、按每日种子洗牌，整理出当日推荐歌曲板块。
 - 算法缓存 10 分钟（同用户同日），同一天多次请求返回一致结果；策略与权重由服务端决策，可随时调整无需客户端发版。
+
+#### `score_daily_recommend` 说明（服务端统一打分）
+
+- 请求体：`{ "ciyuanxi_id": "...", "limit": 30, "include_pool": true, "candidates": [{ "song_name": "...", "singer": "...", "album": "", "duration_ms": 0, "cover_url": "", "source": "kg", "source_id": "...", "strategy_id": "artist_explore", "rank": 0, "weight": 0.45 }] }`；`candidates` 最多 1000 条，实际参与打分前 300 条；`limit` 默认 30、上限 50。
+- 客户端（插件搜索 / 网盘 / 本地曲库）只负责收集候选；服务端完成：画像与排除项合并（近 14 天播放 + 90 天不喜欢）、歌名/歌手规范化与 `song_key` 统一、候选沉淀 `song_catalog` / `song_aliases`、统一打分（来源策略与排名、歌手/歌曲偏好、目录热度与完播/收藏率、新鲜度，跳过/不喜欢惩罚）、按 `song_key` 去重、按每日种子稳定排序、同歌手最多 3 首的多样性重排（候选不足时第二轮放宽）。
+- `include_pool` 默认 `true`，会追加服务端 `recommend_candidate_pool` 中热点/新鲜候选（来源 `origin=pool`，`strategy_id=server_pool|server_fresh`）。
+- 响应：`{ version, date, model_version, daily_seed, limit, total_candidates, excluded, duplicates, items: [{ position, song_key, song_name, singer, album, duration_ms, cover_url, source, source_id, strategy_id, origin, reason, score }] }`。
+- 同用户同日同候选集合缓存 5 分钟；`report_daily_like` / `report_daily_dislike` 会清空该用户缓存。
+
+#### `report_recommend_events` 说明（行为反馈闭环）
+
+- 请求体：`{ "ciyuanxi_id": "...", "events": [{ "event_id": "可选幂等ID", "event_type": "expose|click|play|finish|skip|favorite|playlist|dislike", "song_name": "...", "singer": "...", "song_key": "可选64位hex", "scene": "daily", "strategy_id": "...", "source": "...", "source_id": "...", "position": 1, "play_ms": 0, "model_version": "daily-v1-rules" }] }`；单次最多 200 条。
+- 事件写入 `recommend_events`（`event_id` 在同一用户下幂等去重），并增量更新 `song_catalog` 的曝光/点击/播放/完播/跳过/收藏/不喜欢计数。
+- 原始事件保留 30 天；后台每 30 分钟聚合近 3 天漏斗到 `recommend_metrics_daily`、按近 7 天行为刷新 `song_catalog.hot_score`、重建热点/新鲜候选池（`recommend_candidate_pool`）。
 
 ### 系统
 

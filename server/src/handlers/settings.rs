@@ -764,6 +764,10 @@ async fn report_listen_stats_delta(
                 .bind(ciyuanxi_id)
                 .execute(pool)
                 .await;
+            let _ = sqlx::query("DELETE FROM recommend_events WHERE ciyuanxi_id = ?")
+                .bind(ciyuanxi_id)
+                .execute(pool)
+                .await;
             return ctx.ok("ok", Some(json!({ "reset_at": ts, "reason": reason })));
         }
     } else {
@@ -929,6 +933,10 @@ pub async fn report_listen_events(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> 
             .execute(pool)
             .await;
         let _ = sqlx::query("DELETE FROM play_history WHERE ciyuanxi_id = ?")
+            .bind(&ciyuanxi_id)
+            .execute(pool)
+            .await;
+        let _ = sqlx::query("DELETE FROM recommend_events WHERE ciyuanxi_id = ?")
             .bind(&ciyuanxi_id)
             .execute(pool)
             .await;
