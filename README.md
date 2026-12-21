@@ -907,3 +907,7 @@ systemctl start xianyu
 - `api_secret` 和 `jwt_secret` 生产环境必须改为随机长字符串。
 - 后台初始密码部署后应立即修改。
 - 邮箱授权码、人机验证 Secret 只保存在服务端或后台配置中，不要写入客户端。
+
+## 许可
+
+本项目基于弦予源码可见协议（XianYu Source-Available License，XSAL）1.1 授权发布，SPDX 标识：`LicenseRef-XSAL-1.1`，完整协议文本见 [LICENSE](LICENSE)。允许个人非商业自编译、修改、服务端自部署及小范围非商业分发，禁止商业使用。
