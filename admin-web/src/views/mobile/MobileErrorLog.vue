@@ -59,7 +59,7 @@ async function detail(e: any) {
   detailId.value = e.id
   detailText.value = res.code === 200 ? JSON.stringify(res.data || {}, null, 2) : (res.msg || '加载详情失败')
 }
-async function remove(e: any) { const res = await adminApi('delete_error', { id: e.id }); res.code === 200 ? (showToast('已删除', 'success'), load()) : showToast(res.msg || '删除失败') }
-async function clearAll() { if (!(await mobileConfirm('确认清空所有报错日志？'))) return; const res = await adminApi('clear_all_errors'); res.code === 200 ? (showToast('已清空', 'success'), load()) : showToast(res.msg || '清空失败') }
+async function remove(e: any) { const res = await adminApi('delete_error', { id: e.id }); res.code === 200 ? (showToast('已删除', 'success'), loadAll()) : showToast(res.msg || '删除失败') }
+async function clearAll() { if (!(await mobileConfirm('确认清空所有报错日志？'))) return; const res = await adminApi('clear_all_errors'); res.code === 200 ? (showToast('已清空', 'success'), loadAll()) : showToast(res.msg || '清空失败') }
 onMounted(loadAll)
 </script>

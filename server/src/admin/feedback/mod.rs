@@ -5,10 +5,9 @@ mod crud;
 mod util;
 
 pub(crate) use util::{
-    admin_data_url_to_bytes, compress_and_save_admin_feedback_image, admin_feedback_img_url,
-    parse_collaborators, parse_completed_by, participants, push_admin_notification,
-    read_feedback_daily_limit, save_admin_resolve_images, MAX_ADMIN_FEEDBACK_IMAGE_BYTES,
-    MAX_ADMIN_FEEDBACK_IMAGES,
+    admin_feedback_img_url, parse_collaborators, parse_completed_by, participants,
+    push_admin_notification, read_feedback_daily_limit, save_admin_resolve_attachments,
+    MAX_ADMIN_FEEDBACK_ATTACHMENTS,
 };
 
 pub use collab::{

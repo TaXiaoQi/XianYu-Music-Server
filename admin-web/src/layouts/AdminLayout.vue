@@ -225,7 +225,7 @@ const psBeianUrl = computed(() => {
   return `https://beian.mps.gov.cn/#/query/webSearch?code=${digits}`
 })
 import SensitiveNotice from '@/views/SensitiveNotice.vue'
-import { setLang, langPref, langCurrent, langOpts, optLabel, t } from '@/i18n'
+import { setLang, langPref, langOpts, optLabel, t } from '@/i18n'
 import type { LangPref } from '@/i18n'
 
 const route = useRoute()
@@ -333,6 +333,7 @@ function toggleSubmenu(id: string) {
 }
 
 function goMobile() {
+  sessionStorage.removeItem('admin_force_desktop')
   router.push('/m/dashboard')
 }
 

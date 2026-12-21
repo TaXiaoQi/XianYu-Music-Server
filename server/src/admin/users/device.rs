@@ -76,13 +76,7 @@ fn normalize_platform(platform: &str, os_version: &str) -> &'static str {
         "desktop" | "windows" => "desktop",
         "watch" => "watch",
         "mobile" | "android" | "ios" => "mobile",
-        "" => {
-            if os_version.to_lowercase().contains("windows") {
-                "desktop"
-            } else {
-                "mobile"
-            }
-        }
+        "" if os_version.to_lowercase().contains("windows") => "desktop",
         _ => "mobile",
     }
 }
@@ -172,6 +166,8 @@ pub async fn list_all_devices(body: &str, _ctx: &AdminCtx, pool: &MySqlPool) -> 
     }
     let platform_counts = Value::Object(platform_counts);
 
+    // 当前筛选条件下的封禁设备总数（全量统计，不随分页变化）
+    let banned_total: i64;
     let (total, rows) = if keyword.is_empty() {
         let latest_join = "FROM app_open_log a INNER JOIN (SELECT device_id, MAX(id) AS max_id FROM app_open_log GROUP BY device_id) latest ON a.id = latest.max_id";
         let total: i64 = match &platform_filter {
@@ -181,6 +177,16 @@ pub async fn list_all_devices(body: &str, _ctx: &AdminCtx, pool: &MySqlPool) -> 
                     .fetch_one(pool).await.unwrap_or(0)
             }
             None => sqlx::query_scalar("SELECT COUNT(DISTINCT device_id) FROM app_open_log")
+                .fetch_one(pool).await.unwrap_or(0),
+        };
+        let banned_join = format!("{} INNER JOIN banned_devices b ON b.device_id = a.device_id", latest_join);
+        banned_total = match &platform_filter {
+            Some(_) => {
+                let sql = format!("SELECT COUNT(*) {} WHERE {} = ?", banned_join, PLATFORM_CASE_SQL);
+                sqlx::query_scalar(&sql).bind(platform_filter.as_deref().unwrap_or(""))
+                    .fetch_one(pool).await.unwrap_or(0)
+            }
+            None => sqlx::query_scalar(&format!("SELECT COUNT(*) {}", banned_join))
                 .fetch_one(pool).await.unwrap_or(0),
         };
         let list_sql = match &platform_filter {
@@ -215,6 +221,20 @@ pub async fn list_all_devices(body: &str, _ctx: &AdminCtx, pool: &MySqlPool) -> 
         cq = cq.bind(&pat).bind(&pat).bind(&pat).bind(&pat).bind(&pat).bind(&pat);
         if let Some(p) = &platform_filter { cq = cq.bind(p); }
         let total: i64 = cq.fetch_one(pool).await.unwrap_or(0);
+        let banned_sql = format!(
+            "SELECT COUNT(*) FROM (
+                SELECT 1 FROM app_open_log a
+                INNER JOIN (
+                    SELECT device_id, MAX(id) AS max_id FROM app_open_log GROUP BY device_id
+                ) latest ON a.id = latest.max_id
+                LEFT JOIN app_users u ON a.ciyuanxi_id = u.ciyuanxi_id
+                INNER JOIN banned_devices b ON b.device_id = a.device_id
+                {}
+            ) t", where_clause);
+        let mut bq = sqlx::query_scalar::<_, i64>(&banned_sql);
+        bq = bq.bind(&pat).bind(&pat).bind(&pat).bind(&pat).bind(&pat).bind(&pat);
+        if let Some(p) = &platform_filter { bq = bq.bind(p); }
+        banned_total = bq.fetch_one(pool).await.unwrap_or(0);
         let list_sql = format!("{} {} ORDER BY a.created_at DESC LIMIT ? OFFSET ?", base_sql, where_clause);
         let mut q = sqlx::query(&list_sql);
         q = q.bind(&pat).bind(&pat).bind(&pat).bind(&pat).bind(&pat).bind(&pat);
@@ -228,7 +248,7 @@ pub async fn list_all_devices(body: &str, _ctx: &AdminCtx, pool: &MySqlPool) -> 
             let mut list: Vec<Value> = rows.iter().map(row_to_value).collect();
             list = super::mask_sensitive(&_ctx.role, list);
             let total_pages = ((total as f64) / (page_size as f64)).ceil() as i64;
-            ok("ok", json!({ "total": total, "page": page, "page_size": page_size, "total_pages": total_pages, "platform_counts": platform_counts, "list": list }))
+            ok("ok", json!({ "total": total, "banned_total": banned_total, "page": page, "page_size": page_size, "total_pages": total_pages, "platform_counts": platform_counts, "list": list }))
         }
         Err(e) => { tracing::error!("查询失败: {e}"); err(500, "查询失败") },
     }
@@ -336,14 +356,14 @@ pub async fn get_user_devices(body: &str, _ctx: &AdminCtx, pool: &MySqlPool) -> 
     let login_list: Vec<Value> = login_logs.unwrap_or_default().iter().map(|r| json!({
         "device_id": r.try_get::<String, _>("device_id").unwrap_or_default(),
         "ip": r.try_get::<String, _>("ip").unwrap_or_default(),
-        "created_at": r.try_get::<String, _>("created_at").unwrap_or_default(),
+        "created_at": crate::admin::datetime_col(r, "created_at"),
     })).collect();
 
     let open_list: Vec<Value> = open_logs.unwrap_or_default().iter().map(|r| json!({
         "device_id": r.try_get::<String, _>("device_id").unwrap_or_default(),
         "ip": r.try_get::<String, _>("ip").unwrap_or_default(),
         "app_version": r.try_get::<String, _>("app_version").unwrap_or_default(),
-        "created_at": r.try_get::<String, _>("created_at").unwrap_or_default(),
+        "created_at": crate::admin::datetime_col(r, "created_at"),
     })).collect();
 
     let mut devices: Vec<Value> = Vec::new();
@@ -379,7 +399,7 @@ pub async fn get_user_devices(body: &str, _ctx: &AdminCtx, pool: &MySqlPool) -> 
             "platform": platform,
             "is_banned": r.try_get::<bool, _>("is_banned").unwrap_or(false),
             "is_last": false,
-            "last_active": r.try_get::<String, _>("created_at").unwrap_or_default(),
+            "last_active": crate::admin::datetime_col(r, "created_at"),
         }));
     }
     if !last_device_id.is_empty() && seen.insert(last_device_id.clone()) {
@@ -409,7 +429,7 @@ pub async fn get_user_devices(body: &str, _ctx: &AdminCtx, pool: &MySqlPool) -> 
                 "platform": platform,
                 "is_banned": r.try_get::<bool, _>("is_banned").unwrap_or(false),
                 "is_last": true,
-                "last_active": r.try_get::<String, _>("created_at").unwrap_or_default(),
+                "last_active": crate::admin::datetime_col(&r, "created_at"),
             }));
         } else {
             devices.push(json!({
@@ -424,7 +444,7 @@ pub async fn get_user_devices(body: &str, _ctx: &AdminCtx, pool: &MySqlPool) -> 
             }));
         }
     }
-    devices.sort_by_key(|d| d.get("is_last").and_then(|v| v.as_bool()).unwrap_or(false) == false);
+    devices.sort_by_key(|d| !d.get("is_last").and_then(|v| v.as_bool()).unwrap_or(false));
 
     ok("ok", json!({
         "nickname": username,
@@ -461,11 +481,11 @@ pub async fn get_device_detail(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> 
         .ok()
         .flatten();
     let is_banned = ban_row.is_some();
-    let ban_info = ban_row.map(|r| json!({
+    let ban_info = ban_row.as_ref().map(|r| json!({
         "id": r.try_get::<i64, _>("id").unwrap_or_default(),
         "reason": r.try_get::<String, _>("reason").unwrap_or_default(),
         "banned_by": r.try_get::<String, _>("banned_by").unwrap_or_default(),
-        "created_at": r.try_get::<String, _>("created_at").unwrap_or_default(),
+        "created_at": crate::admin::datetime_col(r, "created_at"),
     })).unwrap_or(Value::Null);
 
     let account_rows = sqlx::query(
@@ -540,12 +560,12 @@ pub async fn get_device_detail(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> 
         }
     }
 
-    let device_info = latest.map(|r| json!({
+    let device_info = latest.as_ref().map(|r| json!({
         "device_model": r.try_get::<String, _>("device_model").unwrap_or_default(),
         "os_version": r.try_get::<String, _>("os_version").unwrap_or_default(),
         "app_version": r.try_get::<String, _>("app_version").unwrap_or_default(),
         "ip": r.try_get::<String, _>("ip").unwrap_or_default(),
-        "created_at": r.try_get::<String, _>("created_at").unwrap_or_default(),
+        "created_at": crate::admin::datetime_col(r, "created_at"),
     })).unwrap_or(Value::Null);
 
     ok("ok", json!({

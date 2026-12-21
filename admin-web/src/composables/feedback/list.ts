@@ -48,20 +48,27 @@ export function useFeedbackList() {
   // 恒取全量列表，状态/类型/关键词筛选全部走本地 computed——切换筛选即时
   // 生效，不再整屏转圈。仅首次进入（或列表为空时）显示加载态。
   // hard=true 强制显示整屏加载（首次挂载）。
+  let loadSeq = 0
   async function loadList(opts?: { hard?: boolean }) {
+    const seq = ++loadSeq
     const hard = opts?.hard === true
-    if (hard || feedbackList.value.length === 0) {
+    const fullLoading = hard || feedbackList.value.length === 0
+    if (fullLoading) {
       loading.value = true
     }
     const res = await listFeedback('', sortMode.value)
+    // 只采纳最后一次请求的响应，避免慢响应覆盖新排序/新数据
+    if (seq !== loadSeq) return
     if (res.code === 200 && res.data) {
       feedbackList.value = res.data.list || []
       if (res.data.stats) {
         stats.value = res.data.stats
       }
-    } else {
+    } else if (fullLoading) {
       feedbackList.value = []
+      showToast(res.msg || '反馈列表加载失败')
     }
+    // 已有数据时的静默刷新失败保留旧列表，不把页面清空
     loading.value = false
   }
 

@@ -68,9 +68,9 @@ pub async fn upload_admin_avatar(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -
     }
     let relative = format!("/uploads/admin_avatars/{}.png", target_id);
     let full = if !ctx.base_url.is_empty() {
-        format!("{}{}", ctx.base_url.trim_end_matches('/'), &relative)
+        format!("{}{}", ctx.base_url.trim_end_matches('/'), relative)
     } else if !ctx.config.public_base_url.is_empty() {
-        format!("{}{}", ctx.config.public_base_url.trim_end_matches('/'), &relative)
+        format!("{}{}", ctx.config.public_base_url.trim_end_matches('/'), relative)
     } else {
         relative.clone()
     };
@@ -117,7 +117,8 @@ pub async fn change_user_email(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> 
     if !new_email.is_empty() && !crate::admin::is_valid_email(&new_email) {
         return err(400, "邮箱格式不正确");
     }
-    let user = sqlx::query("SELECT email, username FROM app_users WHERE id = ? LIMIT 1")
+    // app_users 的用户名字段已迁移为 nickname，这里只需要 email
+    let user = sqlx::query("SELECT email FROM app_users WHERE id = ? LIMIT 1")
         .bind(user_id)
         .fetch_optional(pool)
         .await
@@ -126,9 +127,10 @@ pub async fn change_user_email(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> 
     let Some(user) = user else {
         return err(404, "用户不存在");
     };
-    let old_email: String = user.try_get("email").unwrap_or_default();
+    let old_email: String = user.try_get::<Option<String>, _>("email").ok().flatten().unwrap_or_default();
     let email_bind: Option<&str> = if new_email.is_empty() { None } else { Some(new_email.as_str()) };
-    let updated = sqlx::query("UPDATE app_users SET email = ? WHERE id = ?")
+    // 邮箱变更后原验证状态失效，需用户重新验证
+    let updated = sqlx::query("UPDATE app_users SET email = ?, email_verified = 0 WHERE id = ?")
         .bind(email_bind)
         .bind(user_id)
         .execute(pool)
@@ -144,25 +146,57 @@ pub async fn change_user_email(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> 
 pub async fn reset_listen_duration(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Response {
     let data: serde_json::Value = serde_json::from_str(body).unwrap_or(serde_json::Value::Null);
     let mut ciyuanxi_id = str_of(&data, "ciyuanxi_id").trim().to_string();
+    let uid = int_of(&data, "user_id");
+    // user_id 是数字，不能当字符串弦予号用；按 id 查库回填弦予号
+    let mut target_id: i64 = 0;
     if ciyuanxi_id.is_empty() {
-        ciyuanxi_id = str_of(&data, "user_id").trim().to_string();
-    }
-    if ciyuanxi_id.is_empty() {
-        return err(400, "用户参数错误");
+        if uid <= 0 {
+            return err(400, "用户参数错误");
+        }
+        let row = sqlx::query_as::<_, (String,)>("SELECT COALESCE(ciyuanxi_id, '') FROM app_users WHERE id = ? LIMIT 1")
+            .bind(uid)
+            .fetch_optional(pool)
+            .await;
+        match row {
+            Ok(Some((cid,))) => {
+                if cid.trim().is_empty() {
+                    target_id = uid;
+                } else {
+                    ciyuanxi_id = cid;
+                }
+            }
+            Ok(None) => return err(404, "用户不存在"),
+            Err(_) => return err(500, "服务器错误"),
+        }
     }
     let reason = str_of(&data, "reason").trim().to_string();
     if reason.is_empty() {
         return err(400, "请填写清除原因");
     }
-    let _ = sqlx::query("UPDATE app_users SET listen_duration = 0, unique_songs_count = 0, listen_stats_reset_at = NOW(), listen_stats_reset_reason = ?, listen_duration_offset = 0, unique_songs_offset = 0 WHERE ciyuanxi_id = ?")
-        .bind(&reason)
-        .bind(&ciyuanxi_id)
-        .execute(pool)
-        .await;
-    let _ = sqlx::query("DELETE FROM listen_daily_stats WHERE ciyuanxi_id = ?")
-        .bind(&ciyuanxi_id)
-        .execute(pool)
-        .await;
-    log_operation(pool, ctx, "重置听歌时长", &format!("ciyuanxi_id={}, reason={}", ciyuanxi_id, reason), "").await;
+    let reset = if !ciyuanxi_id.is_empty() {
+        sqlx::query("UPDATE app_users SET listen_duration = 0, unique_songs_count = 0, listen_stats_reset_at = NOW(), listen_stats_reset_reason = ?, listen_duration_offset = 0, unique_songs_offset = 0 WHERE ciyuanxi_id = ?")
+            .bind(&reason)
+            .bind(&ciyuanxi_id)
+            .execute(pool)
+            .await
+    } else {
+        sqlx::query("UPDATE app_users SET listen_duration = 0, unique_songs_count = 0, listen_stats_reset_at = NOW(), listen_stats_reset_reason = ?, listen_duration_offset = 0, unique_songs_offset = 0 WHERE id = ?")
+            .bind(&reason)
+            .bind(target_id)
+            .execute(pool)
+            .await
+    };
+    match reset {
+        Ok(r) if r.rows_affected() > 0 => {}
+        Ok(_) => return err(404, "用户不存在"),
+        Err(_) => return err(500, "服务器错误"),
+    }
+    if !ciyuanxi_id.is_empty() {
+        let _ = sqlx::query("DELETE FROM listen_daily_stats WHERE ciyuanxi_id = ?")
+            .bind(&ciyuanxi_id)
+            .execute(pool)
+            .await;
+    }
+    log_operation(pool, ctx, "重置听歌时长", &format!("ciyuanxi_id={}, user_id={}, reason={}", ciyuanxi_id, target_id, reason), "").await;
     ok("重置成功", serde_json::Value::Null)
 }

@@ -128,7 +128,7 @@ export function useVersionBeta() {
     betaDetailVisible.value = true
     betaDetail.value = null
     betaDetailLoading.value = true
-    const res = await getBetaTesterDetail({ device_id: t.device_id })
+    const res = await getBetaTesterDetail({ device_id: t.device_id || '', ciyuanxi_id: t.ciyuanxi_id || '' })
     betaDetailLoading.value = false
     if (res.code === 200 && res.data) {
       betaDetail.value = res.data
@@ -144,7 +144,7 @@ export function useVersionBeta() {
     if (!tester) return
     const note = betaNoteEditDraft.value.trim()
     betaNoteSaving.value = true
-    const res = await updateBetaTesterNote({ device_id: tester.device_id, note })
+    const res = await updateBetaTesterNote({ device_id: tester.device_id || '', ciyuanxi_id: tester.ciyuanxi_id || '', note })
     betaNoteSaving.value = false
     if (res.code === 200) {
       tester.note = note

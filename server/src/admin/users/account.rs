@@ -171,10 +171,6 @@ pub async fn delete_user_avatar(body: &str, ctx: &AdminCtx, pool: &MySqlPool) ->
 
 pub async fn add_user(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Response {
     let data = parse_body(body);
-    let mut username = str_of(&data, "nickname").trim().to_string();
-    if username.is_empty() {
-        username = str_of(&data, "username").trim().to_string();
-    }
     let password = str_of(&data, "password").to_string();
     let email = str_of(&data, "email").trim().to_string();
     let master_quota = int_of(&data, "master_quota");
@@ -186,10 +182,12 @@ pub async fn add_user(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Response 
     if let Err(msg) = validate_ciyuanxi_id(&ciyuanxi_id) {
         return err(400, msg);
     }
+    // 昵称留空才使用「弦予+弦予号」默认昵称，不再拿弦予号本身充当昵称
+    let mut username = str_of(&data, "nickname").trim().to_string();
     if username.is_empty() {
         username = default_nickname(&ciyuanxi_id);
     }
-    if username.len() < 2 || username.len() > 32 {
+    if username.chars().count() < 2 || username.chars().count() > 32 {
         return err(400, "昵称需 2-32 个字符");
     }
     if let Err(msg) = validate_nickname(&username, 2, 32) {
@@ -446,14 +444,14 @@ pub async fn delete_user_sync_playlist(body: &str, ctx: &AdminCtx, pool: &MySqlP
     if ciyuanxi_id.is_empty() {
         return err(404, "该用户无弦予号，无同步数据");
     }
+    // 进程内串行化：删除是「读出整份快照 → 移除一条 → 整体写回」，读取也必须在锁内，
+    // 否则并发请求会先读到同一份旧快照，后写者覆盖前者的删除。
+    static SNAPSHOT_RMW_LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+    let _rmw_guard = SNAPSHOT_RMW_LOCK.get_or_init(|| tokio::sync::Mutex::new(())).lock().await;
     let mut save_data = match crate::handlers::sync_store::read_snapshot(pool, &ciyuanxi_id, "playlists.json").await {
         Ok(v) => v,
         Err(_) => return err(404, "该用户暂无歌单同步数据"),
     };
-    // 进程内串行化：删除是「读出整份快照 → 移除一条 → 整体写回」，不串行会互相覆盖丢删除。
-    // 管理端操作频率极低，进程级全局锁足够（不同用户之间短暂串行无感知）。
-    static SNAPSHOT_RMW_LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
-    let _rmw_guard = SNAPSHOT_RMW_LOCK.get_or_init(|| tokio::sync::Mutex::new(())).lock().await;
     let Some(playlists) = save_data.get_mut("playlists").and_then(|x| x.as_array_mut()) else {
         return err(404, "该用户暂无歌单同步数据");
     };
@@ -561,7 +559,7 @@ pub async fn change_user_nickname(body: &str, ctx: &AdminCtx, pool: &MySqlPool) 
     if id <= 0 {
         return err(400, "参数错误");
     }
-    if new_nickname.len() < 2 || new_nickname.len() > 32 {
+    if new_nickname.chars().count() < 2 || new_nickname.chars().count() > 32 {
         return err(400, "昵称需 2-32 个字符");
     }
     if let Err(msg) = validate_nickname(&new_nickname, 2, 32) {
@@ -647,8 +645,7 @@ pub async fn replace_user_id_to_ciyuanxi(_body: &str, ctx: &AdminCtx, pool: &MyS
             .filter_map(|r| {
                 crate::admin::row_to_value(r)
                     .as_object()
-                    .map(|m| m.values().next().and_then(|v| v.as_str().map(|s| s.to_string())))
-                    .flatten()
+                    .and_then(|m| m.values().next().and_then(|v| v.as_str()).map(str::to_string))
             })
             .collect(),
         Err(e) => return { tracing::error!("服务器错误: {e}"); err(500, "服务器错误") },

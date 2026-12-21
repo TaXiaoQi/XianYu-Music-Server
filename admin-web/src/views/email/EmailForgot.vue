@@ -14,14 +14,22 @@
           <label>注册邮箱</label>
           <div class="input-with-btn">
             <input v-model="email" type="email" placeholder="请输入注册邮箱" required :disabled="loading" />
-            <button type="button" class="code-btn" :disabled="countdown > 0 || sendingCode || (!!captchaSiteKey && !captchaToken)" @click="handleSendCode">
+            <button type="button" class="code-btn" :disabled="countdown > 0 || sendingCode || !captchaReady" @click="handleSendCode">
               {{ countdown > 0 ? `${countdown}s` : '获取验证码' }}
             </button>
           </div>
         </div>
-        <div v-if="captchaSiteKey" class="field verification-field" :style="{ animationDelay: '80ms' }">
+        <div v-if="mode === 'provider'" class="field verification-field" :style="{ animationDelay: '80ms' }">
           <label>人机验证</label>
           <div ref="captchaEl" class="turnstile-box"></div>
+        </div>
+        <div v-else-if="mode === 'builtin'" class="field verification-field" :style="{ animationDelay: '80ms' }">
+          <label>人机验证</label>
+          <div class="builtin-captcha-row">
+            <span class="captcha-question">{{ builtinQuestion || '加载中...' }}</span>
+            <input v-model="builtinAnswer" type="text" inputmode="numeric" placeholder="请输入答案" :disabled="loading" />
+            <button type="button" class="captcha-refresh" @click="refresh">换一题</button>
+          </div>
         </div>
         <div class="field" :style="{ animationDelay: '80ms' }">
           <label>邮箱验证码</label>
@@ -49,16 +57,16 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, onMounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { sendCode, emailResetPassword, getCaptchaConfig, emailToast } from '@/api/email'
+import { sendCode, emailResetPassword, emailToast } from '@/api/email'
+import { useEmailCaptcha } from '@/composables/email/useEmailCaptcha'
 
 const router = useRouter()
-const captchaProvider = ref<'turnstile' | 'hcaptcha' | 'off' | string>('off')
-const captchaSiteKey = ref('')
-const captchaEl = ref<HTMLElement | null>(null)
-const captchaToken = ref('')
-const captchaWidgetId = ref<string | number | null>(null)
+const {
+  mode, captchaEl, builtinQuestion, builtinAnswer, ready: captchaReady,
+  blockedReason: captchaBlocked, init: initCaptcha, refresh, guard: captchaGuard,
+} = useEmailCaptcha((msg) => emailToast(msg))
 const email = ref('')
 const code = ref('')
 const password = ref('')
@@ -67,16 +75,8 @@ const loading = ref(false)
 const sendingCode = ref(false)
 const countdown = ref(0)
 
-onMounted(async () => {
-  try {
-    const res = await getCaptchaConfig()
-    if (res.code === 200 && res.data?.enabled && res.data.site_key) {
-      captchaProvider.value = res.data.provider || 'turnstile'
-      captchaSiteKey.value = res.data.site_key
-      renderCaptcha()
-    }
-  } catch {
-  }
+onMounted(() => {
+  initCaptcha()
 })
 
 function startCountdown() {
@@ -87,68 +87,16 @@ function startCountdown() {
   }, 1000)
 }
 
-function captchaGlobal(): any {
-  return captchaProvider.value === 'hcaptcha' ? (window as any).hcaptcha : (window as any).turnstile
-}
-
-function loadCaptchaScript(): Promise<void> {
-  if (!captchaSiteKey.value || captchaGlobal()) return Promise.resolve()
-  return new Promise((resolve, reject) => {
-    const provider = captchaProvider.value === 'hcaptcha' ? 'hcaptcha' : 'turnstile'
-    const existing = document.querySelector<HTMLScriptElement>(`script[data-captcha-provider="${provider}"]`)
-    if (existing) {
-      existing.addEventListener('load', () => resolve(), { once: true })
-      existing.addEventListener('error', () => reject(new Error('captcha load failed')), { once: true })
-      return
-    }
-    const script = document.createElement('script')
-    script.src = provider === 'hcaptcha'
-      ? 'https://js.hcaptcha.com/1/api.js?render=explicit'
-      : 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
-    script.async = true
-    script.defer = true
-    script.dataset.captchaProvider = provider
-    script.onload = () => resolve()
-    script.onerror = () => reject(new Error('captcha load failed'))
-    document.head.appendChild(script)
-  })
-}
-
-async function renderCaptcha() {
-  if (!captchaSiteKey.value) return
-  await nextTick()
-  if (!captchaEl.value || captchaWidgetId.value != null) return
-  try {
-    await loadCaptchaScript()
-    const captcha = captchaGlobal()
-    captchaWidgetId.value = captcha.render(captchaEl.value, {
-      sitekey: captchaSiteKey.value,
-      callback: (token: string) => { captchaToken.value = token },
-      'expired-callback': () => { captchaToken.value = '' },
-      'error-callback': () => { captchaToken.value = '' },
-    })
-  } catch {
-    emailToast('人机验证加载失败，请刷新页面重试')
-  }
-}
-
-function resetCaptcha() {
-  const captcha = captchaGlobal()
-  if (!captchaSiteKey.value || captchaWidgetId.value == null || !captcha) return
-  captchaToken.value = ''
-  captcha.reset(captchaWidgetId.value)
-}
-
 async function handleSendCode() {
   const e = email.value.trim()
   if (!e) { emailToast('请输入邮箱地址'); return }
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) { emailToast('邮箱格式不正确'); return }
-  if (captchaSiteKey.value && !captchaToken.value) { emailToast('请先完成人机验证'); return }
+  if (captchaBlocked.value) { emailToast(captchaBlocked.value); return }
 
   sendingCode.value = true
-  const res = await sendCode(e, captchaToken.value)
+  const res = await sendCode(e, captchaGuard())
   sendingCode.value = false
-  resetCaptcha()
+  await refresh()
 
   if (res.code === 200) {
     emailToast(res.msg || '验证码已发送', 'success')
@@ -166,10 +114,12 @@ async function handleReset() {
   if (!code.value.trim()) { emailToast('请输入验证码'); return }
   if (password.value.length < 6 || password.value.length > 32) { emailToast('密码长度需为 6-32 位'); return }
   if (password.value !== password2.value) { emailToast('两次输入的密码不一致'); return }
+  if (captchaBlocked.value) { emailToast(captchaBlocked.value); return }
 
   loading.value = true
   try {
-    const res = await emailResetPassword(e, code.value.trim(), password.value, password2.value)
+    const res = await emailResetPassword(e, code.value.trim(), password.value, password2.value, captchaGuard())
+    await refresh()
     if (res.code === 200) {
       emailToast('密码已重置成功', 'success')
       setTimeout(() => router.push('/email/login'), 1200)
@@ -259,6 +209,34 @@ async function handleReset() {
   box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.04);
 }
 
+.builtin-captcha-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.builtin-captcha-row .captcha-question {
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 600;
+  color: #1a1a1a;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #f3f3f3;
+}
+.builtin-captcha-row input {
+  flex: 1;
+  min-width: 0;
+}
+.captcha-refresh {
+  white-space: nowrap;
+  padding: 10px 12px;
+  border: 1px solid #e0e0e0;
+  border-radius: 8px;
+  background: #fff;
+  color: #666;
+  font-size: 12px;
+  cursor: pointer;
+}
 .input-with-btn {
   display: flex;
   gap: 10px;

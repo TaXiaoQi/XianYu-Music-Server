@@ -354,26 +354,34 @@ async fn sync_group_detail(pool: &MySqlPool, key: &str, page_num: i64, page_size
     let offset = (page_num - 1) * page_size;
     if key == "playlists" {
         let total = count_playlists_total(pool).await;
-        let rows: Vec<(String, String)> = sqlx::query_as(
-            "SELECT ciyuanxi_id, content FROM user_sync_files WHERE file_name = 'playlists.json' ORDER BY ciyuanxi_id LIMIT ? OFFSET ?",
+        // 分页必须按展开后的「弦予号 × 歌单」行计算：一个用户快照可能含多个歌单，
+        // 若在 SQL 上按用户快照 LIMIT/OFFSET 会导致首页超出 page_size、后续页漏数据。
+        let snapshots: Vec<(String, String)> = sqlx::query_as(
+            "SELECT ciyuanxi_id, content FROM user_sync_files WHERE file_name = 'playlists.json' ORDER BY ciyuanxi_id",
         )
-        .bind(page_size)
-        .bind(offset)
         .fetch_all(pool)
         .await
         .unwrap_or_default();
         let mut rows_v: Vec<Value> = Vec::new();
-        for (uid, content) in rows {
+        let mut seen: i64 = 0;
+        let end = offset + page_size;
+        'outer: for (uid, content) in snapshots {
             let v = crate::handlers::sync_store::decode_content(&content).unwrap_or(Value::Null);
             if let Some(list) = v.get("playlists").and_then(|x| x.as_array()) {
                 for p in list {
-                    rows_v.push(json!({
-                        "弦予号": uid,
-                        "歌单名": p.get("name").and_then(|x| x.as_str()).unwrap_or("(未命名)"),
-                        "类型": p.get("type").and_then(|x| x.as_str()).unwrap_or("-"),
-                        "歌曲数": p.get("songs").and_then(|x| x.as_array()).map(|a| a.len()).unwrap_or(0),
-                        "创建时间": p.get("createdAt").cloned().unwrap_or(Value::Null),
-                    }));
+                    if seen >= offset && seen < end {
+                        rows_v.push(json!({
+                            "弦予号": uid,
+                            "歌单名": p.get("name").and_then(|x| x.as_str()).unwrap_or("(未命名)"),
+                            "类型": p.get("type").and_then(|x| x.as_str()).unwrap_or("-"),
+                            "歌曲数": p.get("songs").and_then(|x| x.as_array()).map(|a| a.len()).unwrap_or(0),
+                            "创建时间": p.get("createdAt").cloned().unwrap_or(Value::Null),
+                        }));
+                    }
+                    seen += 1;
+                    if seen >= end {
+                        break 'outer;
+                    }
                 }
             }
         }
@@ -386,7 +394,7 @@ async fn sync_group_detail(pool: &MySqlPool, key: &str, page_num: i64, page_size
             "pageSize": page_size,
         }));
     }
-    // 插件/收藏：每行一个用户的快照文件
+    // 插件/收藏：每行一个用户的快照文件；列名与前端表头中文列一致
     let file = if key == "plugins" { "plugins.json" } else { "favorites.json" };
     let total = count_where(pool, "user_sync_files", &format!("file_name = '{file}'")).await;
     let rows = sqlx::query(&format!(
@@ -395,7 +403,15 @@ async fn sync_group_detail(pool: &MySqlPool, key: &str, page_num: i64, page_size
     .fetch_all(pool)
     .await
     .unwrap_or_default();
-    let rows: Vec<Value> = rows.iter().map(crate::admin::row_to_value).collect();
+    let rows: Vec<Value> = rows.iter().map(|r| {
+        let v = crate::admin::row_to_value(r);
+        json!({
+            "弦予号": v.get("ciyuanxi_id").cloned().unwrap_or(Value::Null),
+            "文件": v.get("file_name").cloned().unwrap_or(Value::Null),
+            "大小(字节)": v.get("content_size").cloned().unwrap_or(Value::Null),
+            "更新时间": v.get("updated_at").cloned().unwrap_or(Value::Null),
+        })
+    }).collect();
     ok("", json!({
         "mode": "sync",
         "columns": ["弦予号", "文件", "大小(字节)", "更新时间"],
@@ -734,8 +750,7 @@ pub async fn perform_backup(pool: &MySqlPool, mode: &str) -> Result<BackupOutcom
                 .filter_map(|row| {
                     crate::admin::row_to_value(row)
                         .as_object()
-                        .map(|m| m.values().next().and_then(|v| v.as_str().map(|s| s.to_string())))
-                        .flatten()
+                        .and_then(|m| m.values().next().and_then(|v| v.as_str()).map(str::to_string))
                 })
                 .collect()
         })
@@ -877,10 +892,10 @@ pub async fn save_auto_backup_config(body: &str, ctx: &AdminCtx, pool: &MySqlPoo
     let interval = int_of(&data, "interval_minutes");
     let max_count = int_of(&data, "max_count");
     let mode = str_of(&data, "mode");
-    if interval < 1 || interval > 30 * 24 * 60 {
+    if !(1..=30 * 24 * 60).contains(&interval) {
         return err(400, "备份间隔需在 1 ~ 43200 分钟之间");
     }
-    if max_count < 1 || max_count > 1000 {
+    if !(1..=1000).contains(&max_count) {
         return err(400, "备份最大次数需在 1 ~ 1000 之间");
     }
     let mode = if mode == "incremental" { "incremental" } else { "full" };

@@ -227,10 +227,14 @@ function applyAttrs(el: HTMLElement) {
 }
 
 function applyToText(n: Node) {
-  if (!n.nodeValue || !n.nodeValue.trim()) return
-  const src = srcMap.has(n) ? srcMap.get(n) as string : n.nodeValue
-  const out = src.replace(src.trim(), translate(src.trim()))
-  if (out !== n.nodeValue) { srcMap.set(n, src); n.nodeValue = out }
+  const cur = n.nodeValue
+  if (!cur || !cur.trim()) return
+  // Vue 更新同一文本节点后，nodeValue 已是新的原文；不能再拿 srcMap 里的旧原文重译覆盖
+  const out = cur.replace(cur.trim(), translate(cur.trim()))
+  if (out !== cur) {
+    srcMap.set(n, cur)
+    n.nodeValue = out
+  }
 }
 
 let mo: MutationObserver | null = null

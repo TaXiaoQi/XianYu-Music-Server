@@ -178,6 +178,11 @@ export function useVersionChannel(draft: VersionDraft) {
       const res = await uploadTask
       return res.code === 200
     }
+    // 取消了上传后 uploadTask 为空但安装包仍在：没有可用下载链接时不能当作已上传成功
+    if (desktopPackageFile.value && !desktopDraft.value.downloadUrl) {
+      desktopUploadError.value = desktopUploadError.value || '安装包尚未上传完成，请重新上传或取消安装包选择'
+      return false
+    }
     return !desktopUploadError.value
   }
 

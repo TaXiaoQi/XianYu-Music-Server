@@ -120,7 +120,7 @@ export function pkgOptionsOf(platform: PlatformKey | '', system: string): { key:
   return PKG_META[platform]?.[system] || []
 }
 
-export function pkgLabelOf(platform: PlatformKey | '', pkg: string): string {
+export function pkgLabelOf(_platform: PlatformKey | '', pkg: string): string {
   if (!pkg) return ''
   for (const systems of Object.values(PKG_META)) {
     for (const options of Object.values(systems)) {

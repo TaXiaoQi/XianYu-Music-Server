@@ -38,7 +38,7 @@
     <section class="mobile-card">
       <h3 class="mobile-card-title">数据表</h3>
       <div v-for="t in tables" :key="t.name || t.table_name" class="backup-row">
-        <span class="backup-name">{{ t.name || t.table_name }} · {{ t.rows ?? t.count ?? '-' }} 行</span>
+        <span class="backup-name">{{ t.name || t.table_name }} · {{ t.row_count ?? t.rows ?? t.count ?? '-' }} 行</span>
         <button class="mobile-btn" @click="viewTable(t)">查看</button>
       </div>
     </section>

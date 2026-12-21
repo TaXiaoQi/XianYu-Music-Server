@@ -172,7 +172,7 @@ fn row_to_email(r: &sqlx::mysql::MySqlRow) -> Value {
         "notify_avatar": r.try_get::<i64, _>("notify_avatar").unwrap_or(1),
         "notify_nickname": r.try_get::<i64, _>("notify_nickname").unwrap_or(1),
         "notify_feedback": r.try_get::<i64, _>("notify_feedback").unwrap_or(1),
-        "created_at": r.try_get::<String, _>("created_at").unwrap_or_else(|_| "".into()),
+        "created_at": crate::admin::datetime_col(r, "created_at"),
     })
 }
 
@@ -356,14 +356,32 @@ pub async fn test_notification_email(body: &str, ctx: &AdminCtx, pool: &MySqlPoo
     if email.is_empty() || !is_valid_email(&email) {
         return err(400, "邮箱格式不正确");
     }
-    let _ = sqlx::query("INSERT INTO email_send_log (email, subject, interface_id, template_id, status, error_msg, ip) VALUES (?,?,0,0,1,'',?)")
-        .bind(&email)
-        .bind("【弦予后台】通知邮箱测试")
-        .bind(&ctx.ip)
-        .execute(pool)
-        .await;
-    log_operation(pool, ctx, "发送通知邮箱测试", &email, "").await;
-    ok("测试邮件已发送，请查收", Value::Null)
+    let subject = "【弦予后台】通知邮箱测试";
+    let context = "这是一封来自弦予音乐后台的通知邮箱测试邮件，收到即表示通知邮箱收件正常。";
+    // 真实走当前邮箱机配置发送，而不是只写一条假成功日志
+    match crate::handlers::email_auth::call_email_api(&ctx.config, pool, subject, context, &email).await {
+        Ok(()) => {
+            let _ = sqlx::query("INSERT INTO email_send_log (email, subject, interface_id, template_id, status, error_msg, ip) VALUES (?,?,0,0,1,'',?)")
+                .bind(&email)
+                .bind(subject)
+                .bind(&ctx.ip)
+                .execute(pool)
+                .await;
+            log_operation(pool, ctx, "发送通知邮箱测试", &email, "").await;
+            ok("测试邮件已发送，请查收", Value::Null)
+        }
+        Err(e) => {
+            let _ = sqlx::query("INSERT INTO email_send_log (email, subject, interface_id, template_id, status, error_msg, ip) VALUES (?,?,0,0,2,?,?)")
+                .bind(&email)
+                .bind(subject)
+                .bind(&e)
+                .bind(&ctx.ip)
+                .execute(pool)
+                .await;
+            tracing::error!("通知邮箱测试发送失败: {e}");
+            err(500, &format!("测试邮件发送失败: {}", e))
+        }
+    }
 }
 
 // ============================================================
@@ -416,7 +434,7 @@ fn parse_smtp_accounts_from_body(
     };
 
     let mut accounts = Vec::new();
-    for item in items {
+    for item in items.iter() {
         let mut account = crate::handlers::email_auth::SmtpAccount {
             sender: item.get("sender").and_then(|v| v.as_str()).unwrap_or("").trim().to_string(),
             host: item.get("host").and_then(|v| v.as_str()).unwrap_or("").trim().to_string(),
@@ -443,7 +461,29 @@ fn parse_smtp_accounts_from_body(
             account.username = account.sender.clone();
         }
 
-        if account.password.is_empty() || account.password == "********" {
+        if account.password == "********" {
+            // 掩码回传表示保留原密码：先按完整账号键匹配；修改 sender/username 时按同主机 + 未改动的
+            // 用户名/发件人定位旧账号；无法唯一定位时留空要求重填，绝不按数组下标猜（删除账号会错配密码）
+            let key = smtp_account_key(&account);
+            let old = old_accounts
+                .iter()
+                .find(|old| smtp_account_key(old) == key)
+                .or_else(|| {
+                    old_accounts.iter().find(|old| {
+                        old.host.trim().eq_ignore_ascii_case(account.host.trim())
+                            && !account.username.trim().is_empty()
+                            && old.username.trim().eq_ignore_ascii_case(account.username.trim())
+                    })
+                })
+                .or_else(|| {
+                    old_accounts.iter().find(|old| {
+                        old.host.trim().eq_ignore_ascii_case(account.host.trim())
+                            && !account.sender.trim().is_empty()
+                            && old.sender.trim().eq_ignore_ascii_case(account.sender.trim())
+                    })
+                });
+            account.password = old.map(|o| o.password.clone()).unwrap_or_default();
+        } else if account.password.is_empty() {
             let key = smtp_account_key(&account);
             if let Some(old) = old_accounts.iter().find(|old| smtp_account_key(old) == key) {
                 account.password = old.password.clone();
@@ -494,8 +534,21 @@ fn parse_bool_setting(data: &serde_json::Value, key: &str) -> Option<bool> {
 pub async fn update_email_config(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Response {
     let data = parse_body(body);
 
-    let provider = str_of(&data, "email_provider").trim().to_string();
-    let provider = if provider.is_empty() { "builtin".to_string() } else { provider };
+    let mut provider = str_of(&data, "email_provider").trim().to_string();
+    if provider.is_empty() {
+        // 请求未携带 email_provider 时保留当前已保存值，避免被误重置为 builtin
+        provider = sqlx::query_scalar::<_, String>("SELECT setting_value FROM server_settings WHERE setting_key = 'email_provider' LIMIT 1")
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+    }
+    if provider.is_empty() {
+        provider = "builtin".to_string();
+    }
     if !matches!(provider.as_str(), "builtin" | "http_api" | "smtp") {
         return err(400, "邮箱机发送方式不正确");
     }

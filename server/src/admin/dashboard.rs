@@ -188,6 +188,8 @@ pub async fn dashboard_stats(_body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> R
 
     let stats = json!({
         "public_api_url": public_api_url,
+        // 客户端签名密钥仅超级管理员可见，用于仪表盘一键复制
+        "api_secret": if ctx.role == "super_admin" { ctx.config.api_secret.clone() } else { String::new() },
         "total_users": total_users,
         "today_users": today_users,
         "yesterday_users": yesterday_users,

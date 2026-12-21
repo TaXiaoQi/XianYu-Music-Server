@@ -73,6 +73,8 @@ export function useRowActions(options: RowActionOptions) {
       showToast(newStatus ? '已启用' : '已禁用', 'success')
       u.status = newStatus
       u.ban_reason = newStatus ? '' : reason
+      // 重新拉取列表与统计，更新顶部「正常 / 被封禁」数字
+      loadUsers()
     } else {
       showToast(res.msg || '操作失败')
     }

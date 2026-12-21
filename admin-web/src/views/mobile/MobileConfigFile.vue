@@ -5,7 +5,6 @@
       <p class="mobile-muted">管理服务端 config.json。数据库连接、监听地址和密钥类配置保存后需要重启服务端才会完全生效。</p>
       <div class="mobile-actions">
         <button class="mobile-btn" :disabled="loading || saving" @click="load">刷新</button>
-        <button class="mobile-btn" :disabled="loading || saving || migrating" @click="migrateCache">{{ migrating ? '迁移中...' : '迁移本地缓存' }}</button>
         <button class="mobile-btn primary" :disabled="loading || saving" @click="save">{{ saving ? '保存中...' : '保存配置' }}</button>
       </div>
     </section>
@@ -14,18 +13,6 @@
       <strong>安全提示</strong>
       <span>密码和密钥不会明文回显，留空表示保留原值。</span>
     </section>
-
-    <transition name="expand">
-      <section v-if="migrateResult" class="mobile-card">
-        <h3 class="mobile-card-title">最近一次迁移结果</h3>
-        <div class="mobile-grid">
-          <div class="mobile-stat"><span>用户成功</span><strong>{{ migrateResult.users.ok }}</strong></div>
-          <div class="mobile-stat"><span>设置成功</span><strong>{{ migrateResult.settings.ok }}</strong></div>
-          <div class="mobile-stat"><span>反馈成功</span><strong>{{ migrateResult.feedback.ok }}</strong></div>
-          <div class="mobile-stat"><span>需重启</span><strong>{{ migrateResult.need_restart ? '是' : '否' }}</strong></div>
-        </div>
-      </section>
-    </transition>
 
     <div v-if="loading" class="mobile-empty">加载中...</div>
 
@@ -119,22 +106,8 @@ interface SecretFlags {
   has_hcaptcha_secret: boolean
 }
 
-interface MigrateCount {
-  ok: number
-  failed: number
-}
-
-interface MigrateResult {
-  users: MigrateCount
-  settings: MigrateCount
-  feedback: MigrateCount
-  need_restart: boolean
-}
-
 const loading = ref(false)
 const saving = ref(false)
-const migrating = ref(false)
-const migrateResult = ref<MigrateResult | null>(null)
 
 const form = reactive<ServerConfigForm>({
   db_host: '',
@@ -225,7 +198,7 @@ function validate(): string {
   if (!form.db_charset.trim()) return '数据库字符集不能为空'
   if (!form.listen_addr.trim()) return '监听地址不能为空'
   if (!Number.isFinite(Number(form.db_port)) || Number(form.db_port) < 1 || Number(form.db_port) > 65535) return '数据库端口必须在 1-65535 之间'
-  if (!Number.isFinite(Number(form.api_timestamp_tolerance)) || Number(form.api_timestamp_tolerance) < 1) return '签名时间容差必须大于 0'
+  if (!Number.isFinite(Number(form.api_timestamp_tolerance)) || Number(form.api_timestamp_tolerance) < 1 || Number(form.api_timestamp_tolerance) > 86400) return '签名时间容差需在 1-86400 秒之间'
   return ''
 }
 
@@ -248,22 +221,6 @@ async function save() {
     }
   } finally {
     saving.value = false
-  }
-}
-
-async function migrateCache() {
-  if (!(await mobileConfirm('迁移前请先保存正确的数据库连接配置。确定要把本地缓存数据迁移到数据库吗？'))) return
-  migrating.value = true
-  try {
-    const res = await adminApi<MigrateResult>('migrate_local_cache_to_database')
-    if (res.code === 200 && res.data) {
-      migrateResult.value = res.data
-      showToast(res.msg || '迁移完成，重启服务端后生效', 'success')
-    } else {
-      showToast(res.msg || '迁移失败')
-    }
-  } finally {
-    migrating.value = false
   }
 }
 

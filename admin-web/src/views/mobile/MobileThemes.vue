@@ -311,7 +311,11 @@ const filteredList = computed(() => {
 async function loadList(silent = false) {
   if (!silent) loading.value = true
   const res = await adminApi<ThemeItem[]>('list_themes')
-  themes.value = res.code === 200 && res.data ? (Array.isArray(res.data) ? res.data : []) : []
+  if (res.code === 200 && res.data) {
+    themes.value = Array.isArray(res.data) ? res.data : []
+  } else if (!silent) {
+    themes.value = []
+  }
   if (!silent) loading.value = false
 }
 

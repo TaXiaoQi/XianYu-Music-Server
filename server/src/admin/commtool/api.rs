@@ -279,7 +279,7 @@ pub async fn comm_client_list(_body: &str, _ctx: &AdminCtx, pool: &MySqlPool) ->
                         "url": r.try_get::<String, _>("url").unwrap_or_default(),
                         "events": r.try_get::<String, _>("events").unwrap_or_default(),
                         "enabled": r.try_get::<i8, _>("enabled").unwrap_or(0) == 1,
-                        "created_at": r.try_get::<String, _>("created_at").unwrap_or_default(),
+                        "created_at": crate::admin::datetime_col(r, "created_at"),
                     })
                 })
                 .collect();

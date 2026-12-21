@@ -1,8 +1,9 @@
 import { ref, computed } from 'vue'
 import { showToast } from '@/api/client'
 import { createFeedback } from '@/api/feedback'
+import { checkFeedbackFile, readFeedbackFile } from './images'
 
-// 新建事项弹窗（拖拽/选择图片，最多 6 张，单张 ≤8MB）
+// 新建事项弹窗（拖拽/选择附件：图片/GIF/MP4，最多 6 个）
 export function useFeedbackCreateModal(options: { loadList: () => Promise<void> }) {
   const { loadList } = options
 
@@ -15,16 +16,21 @@ export function useFeedbackCreateModal(options: { loadList: () => Promise<void> 
   })
   const createContent = ref('')
   const createImages = ref<string[]>([])
+  const createReading = ref(0)
   const createDragging = ref(false)
   const createSaving = ref(false)
   const createNotify = ref(false)
   const createFileInput = ref<HTMLInputElement | null>(null)
+  // 每次打开/关闭弹窗递增，异步读取完成的旧回调据此丢弃，避免串入新弹窗
+  let createSession = 0
 
   function openCreateModal() {
+    createSession++
     createType.value = ''
     createPlatform.value = ''
     createContent.value = ''
     createImages.value = []
+    createReading.value = 0
     createSaving.value = false
     createDragging.value = false
     createNotify.value = false
@@ -32,6 +38,8 @@ export function useFeedbackCreateModal(options: { loadList: () => Promise<void> 
   }
   function closeCreateModal() {
     if (createSaving.value) return
+    createSession++
+    createReading.value = 0
     createModalVisible.value = false
   }
   function onCreateDragOver(e: DragEvent) {
@@ -56,24 +64,33 @@ export function useFeedbackCreateModal(options: { loadList: () => Promise<void> 
     input.value = ''
   }
   function handleCreateFiles(files: File[]) {
-    const remaining = 6 - createImages.value.length
+    // 已占用名额 = 已完成读取 + 仍在读取中，避免连续选择两批文件时突破 6 个上限
+    const remaining = 6 - createImages.value.length - createReading.value
     if (remaining <= 0) {
-      showToast('最多上传 6 张图片')
+      showToast('最多上传 6 个附件')
       return
     }
     const accepted = files.slice(0, remaining)
+    const session = createSession
     for (const file of accepted) {
-      if (!file.type.startsWith('image/')) continue
-      if (file.size > 8 * 1024 * 1024) {
-        showToast(`图片 ${file.name} 超过 8MB，已跳过`)
+      const err = checkFeedbackFile(file)
+      if (err) {
+        showToast(err)
         continue
       }
-      const reader = new FileReader()
-      reader.onload = () => {
-        createImages.value.push(reader.result as string)
-      }
-      reader.onerror = () => showToast(`图片 ${file.name} 读取失败`)
-      reader.readAsDataURL(file)
+      createReading.value++
+      readFeedbackFile(file)
+        .then((dataUrl) => {
+          if (session !== createSession) return
+          if (createImages.value.length >= 6) return
+          createImages.value.push(dataUrl)
+        })
+        .catch(() => {
+          if (session === createSession) showToast(`附件 ${file.name} 读取失败`)
+        })
+        .finally(() => {
+          if (session === createSession) createReading.value = Math.max(0, createReading.value - 1)
+        })
     }
   }
   function removeCreateImage(index: number) {
@@ -81,6 +98,7 @@ export function useFeedbackCreateModal(options: { loadList: () => Promise<void> 
   }
   async function submitCreate() {
     if (createSaving.value) return
+    if (createReading.value > 0) { showToast('附件读取中，请稍候'); return }
     if (!createType.value) { showToast('请选择事项类型'); return }
     if (!createPlatform.value) { showToast('请选择平台版本'); return }
     if (!createContent.value.trim()) {
@@ -113,6 +131,7 @@ export function useFeedbackCreateModal(options: { loadList: () => Promise<void> 
     createTitle,
     createContent,
     createImages,
+    createReading,
     createDragging,
     createSaving,
     createNotify,

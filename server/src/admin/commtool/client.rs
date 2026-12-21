@@ -9,23 +9,38 @@ use tokio::sync::mpsc;
 use super::*;
 use crate::handlers::helpers::{int_of, parse_body, str_of};
 
+/// 固定每 5 秒轮询配置与连接状态；重连尝试按后台配置的间隔（5-3600 秒）节流。
+/// 不在循环开头直接 sleep(reconnect_interval)，避免关闭自动重连或修改配置后要等很久才生效。
 pub async fn ws_client_loop(pool: MySqlPool) {
+    const POLL_SECS: u64 = 5;
+    let mut last_attempt: Option<tokio::time::Instant> = None;
     loop {
-        tokio::time::sleep(Duration::from_secs(10)).await;
-        let enabled = read_setting(&pool, "ws_client_url").await;
+        tokio::time::sleep(Duration::from_secs(POLL_SECS)).await;
+        let url = read_setting(&pool, "ws_client_url").await.trim().to_string();
         let auto = read_setting(&pool, "ws_client_auto_reconnect").await == "1";
-        if enabled.trim().is_empty() || !auto {
+        if url.is_empty() || !auto {
+            last_attempt = None;
             continue;
         }
         let connected = comm_state().ws_client.lock().unwrap().is_some();
         if connected {
             continue;
         }
+        let reconnect_secs: u64 = read_setting(&pool, "ws_client_reconnect_interval")
+            .await
+            .trim()
+            .parse::<u64>()
+            .unwrap_or(10)
+            .clamp(5, 3600);
+        let now = tokio::time::Instant::now();
+        if last_attempt.is_some_and(|t| now.duration_since(t) < Duration::from_secs(reconnect_secs)) {
+            continue;
+        }
+        last_attempt = Some(now);
         let heartbeat: u64 = read_setting(&pool, "ws_client_heartbeat_interval")
             .await
             .parse()
             .unwrap_or(30);
-        let url = enabled.trim().to_string();
         if let Err(e) = ws_client_connect_impl(url.clone(), heartbeat).await {
             tracing::warn!("WS客户端自动重连失败: {} {}", url, e);
         }
@@ -38,7 +53,17 @@ pub(crate) async fn ws_client_connect_impl(url: String, heartbeat_secs: u64) -> 
         .map_err(|e| format!("连接失败: {}", e))?;
     let (mut write, mut read) = ws_stream.split();
     let (tx, mut rx) = mpsc::channel::<tokio_tungstenite::tungstenite::Message>(100);
+    let conn_id = uuid::Uuid::new_v4().simple().to_string();
 
+    // 先登记连接句柄再启动收发任务：若对端立即断开，收尾任务清理 None 不会被后续写入覆盖成
+    // Some(已断开连接)，导致自动重连误以为仍在线而永不重连
+    *comm_state().ws_client.lock().unwrap() = Some(WsClientHandle {
+        conn_id: conn_id.clone(),
+        url: url.clone(),
+        connected_at: now_str(),
+        tx: tx.clone(),
+    });
+    let send_conn_id = conn_id.clone();
     let send_task = tokio::spawn(async move {
         let mut hb = tokio::time::interval(Duration::from_secs(heartbeat_secs.max(1)));
         hb.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -61,9 +86,13 @@ pub(crate) async fn ws_client_connect_impl(url: String, heartbeat_secs: u64) -> 
                 }
             }
         }
+        // 发送半关闭（心跳/写失败）同样视为连接结束，触发重连
+        WsClientHandle::clear_if_current(&send_conn_id);
     });
 
     let recv_tx = tx.clone();
+    drop(tx);
+    let recv_conn_id = conn_id;
     let recv_task = tokio::spawn(async move {
         while let Some(Ok(msg)) = read.next().await {
             match msg {
@@ -102,14 +131,9 @@ pub(crate) async fn ws_client_connect_impl(url: String, heartbeat_secs: u64) -> 
                 _ => {}
             }
         }
-        *comm_state().ws_client.lock().unwrap() = None;
+        WsClientHandle::clear_if_current(&recv_conn_id);
     });
 
-    *comm_state().ws_client.lock().unwrap() = Some(WsClientHandle {
-        url: url.clone(),
-        connected_at: now_str(),
-        tx,
-    });
     let _ = (send_task, recv_task);
     Ok(())
 }

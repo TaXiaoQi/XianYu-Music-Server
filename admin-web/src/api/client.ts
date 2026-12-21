@@ -68,7 +68,22 @@ export async function adminApi<T = any>(action: string, data: Record<string, any
       headers,
       body: JSON.stringify(data),
     })
-    const json: ApiResponse<T> = await res.json()
+    let json: ApiResponse<T> | null = null
+    try {
+      json = await res.json()
+    } catch {
+      json = null
+    }
+    if (!json) {
+      if (res.status === 413) {
+        return { code: 413, msg: '上传内容过大，请减少附件数量或压缩后重试', data: null }
+      }
+      return {
+        code: res.status || 500,
+        msg: res.status ? `请求失败（HTTP ${res.status}）` : '网络错误，请检查服务是否启动',
+        data: null,
+      }
+    }
 
     if (json.code === 401) {
       clearToken()
@@ -123,18 +138,31 @@ export function adminApiUpload(
       }
     }
     xhr.onload = () => {
+      let json: ApiResponse | null = null
       try {
-        const json: ApiResponse = JSON.parse(xhr.responseText)
-        if (json.code === 401) {
-          clearToken()
-          if (window.location.pathname !== '/login') {
-            window.location.href = '/login'
-          }
-        }
-        resolve(json)
+        json = JSON.parse(xhr.responseText)
       } catch {
-        resolve({ code: 500, msg: '网络错误，请检查服务是否启动', data: null })
+        json = null
       }
+      if (!json) {
+        if (xhr.status === 413) {
+          resolve({ code: 413, msg: '上传内容过大，请减少附件数量或压缩后重试', data: null })
+        } else {
+          resolve({
+            code: xhr.status || 500,
+            msg: xhr.status ? `请求失败（HTTP ${xhr.status}）` : '网络错误，请检查服务是否启动',
+            data: null,
+          })
+        }
+        return
+      }
+      if (json.code === 401) {
+        clearToken()
+        if (window.location.pathname !== '/login') {
+          window.location.href = '/login'
+        }
+      }
+      resolve(json)
     }
     xhr.onerror = () => resolve({ code: 500, msg: '网络错误，请检查服务是否启动', data: null })
     xhr.onabort = () => resolve({ code: 499, msg: '上传已取消', data: null })

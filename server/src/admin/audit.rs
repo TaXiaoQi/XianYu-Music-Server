@@ -187,8 +187,8 @@ pub async fn list_audit_records(body: &str, ctx: &AdminCtx, pool: &MySqlPool) ->
                 "avatar_data": avatar_data,
                 "current_avatar": current_avatar,
                 "status": r.try_get::<String, _>("status").unwrap_or_default(),
-                "created_at": r.try_get::<String, _>("created_at").unwrap_or_default(),
-                "reviewed_at": r.try_get::<String, _>("reviewed_at").unwrap_or_default(),
+                "created_at": crate::admin::datetime_col(r, "created_at"),
+                "reviewed_at": crate::admin::datetime_col(r, "reviewed_at"),
                 "reviewed_by": r.try_get::<String, _>("reviewed_by").unwrap_or_default(),
             }));
         }
@@ -202,8 +202,8 @@ pub async fn list_audit_records(body: &str, ctx: &AdminCtx, pool: &MySqlPool) ->
                 "old_name": r.try_get::<String, _>("old_name").unwrap_or_default(),
                 "new_name": r.try_get::<String, _>("new_name").unwrap_or_default(),
                 "status": r.try_get::<String, _>("status").unwrap_or_default(),
-                "created_at": r.try_get::<String, _>("created_at").unwrap_or_default(),
-                "reviewed_at": r.try_get::<String, _>("reviewed_at").unwrap_or_default(),
+                "created_at": crate::admin::datetime_col(r, "created_at"),
+                "reviewed_at": crate::admin::datetime_col(r, "reviewed_at"),
                 "reviewed_by": r.try_get::<String, _>("reviewed_by").unwrap_or_default(),
             }));
         }

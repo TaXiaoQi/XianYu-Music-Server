@@ -61,13 +61,38 @@
       <!-- 参考项目 -->
       <section class="mobile-card about-section">
         <h3 class="mobile-card-title">参考项目</h3>
-        <div class="about-field">
-          <label>参考项目链接</label>
-          <input v-model="form.referenceProjectUrl" class="mobile-input" type="text" placeholder="https://..." />
+        <div v-for="(item, index) in form.referenceProjects" :key="index" class="about-list-item">
+          <div class="about-field">
+            <label>项目名</label>
+            <input v-model="item.name" class="mobile-input" type="text" placeholder="项目名" />
+          </div>
+          <div class="about-field">
+            <label>项目链接</label>
+            <input v-model="item.url" class="mobile-input" type="text" placeholder="https://..." />
+          </div>
+          <button type="button" class="mobile-btn danger about-list-remove" @click="removeItem('referenceProjects', index)">删除</button>
         </div>
+        <button type="button" class="mobile-btn" @click="addItem('referenceProjects')">＋ 添加参考项目</button>
       </section>
 
-      <p class="about-hint">只配置链接，按钮显示文字由客户端按语言本地化。链接留空后，{{ platform === 'mobile' ? '移动端' : '桌面端' }}会隐藏对应外链按钮；检查更新入口可通过开关隐藏。两个平台的配置独立存储、互不影响。</p>
+      <!-- 致谢名单 -->
+      <section class="mobile-card about-section">
+        <h3 class="mobile-card-title">致谢名单</h3>
+        <div v-for="(item, index) in form.acknowledgements" :key="index" class="about-list-item">
+          <div class="about-field">
+            <label>名字</label>
+            <input v-model="item.name" class="mobile-input" type="text" placeholder="名字" />
+          </div>
+          <div class="about-field">
+            <label>主页链接</label>
+            <input v-model="item.url" class="mobile-input" type="text" placeholder="https://..." />
+          </div>
+          <button type="button" class="mobile-btn danger about-list-remove" @click="removeItem('acknowledgements', index)">删除</button>
+        </div>
+        <button type="button" class="mobile-btn" @click="addItem('acknowledgements')">＋ 添加成员</button>
+      </section>
+
+      <p class="about-hint">留空名字的条目会被忽略；三个平台的配置独立存储、互不影响。参考项目点击后以弹窗展示全部条目，致谢名单展示在「参考项目」旁的「致谢名单」弹窗中。</p>
     </template>
   </div>
 </template>
@@ -75,42 +100,22 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { adminApi, showToast } from '@/api/client'
+import {
+  ABOUT_PLATFORMS,
+  aboutDefaultsOf,
+  cloneAboutConfig,
+} from '@/utils/aboutConfig'
+import type { AboutConfig, AboutPlatformKey } from '@/utils/aboutConfig'
 import './MobilePage.css'
-
-interface AboutConfig {
-  officialSiteUrl: string
-  updateEnabled: boolean
-  projectUrl: string
-  referenceProjectUrl: string
-  joinGroupUrl: string
-}
-
-const desktopDefaults: AboutConfig = {
-  officialSiteUrl: 'https://xianyumusic.cn',
-  updateEnabled: true,
-  projectUrl: 'https://github.com/TaXiaoQi/XianYu-Music-Desktop',
-  referenceProjectUrl: 'https://github.com/Billy636/XianYuMusic',
-  joinGroupUrl: 'https://qm.qq.com/q/kvteWSD8yY',
-}
-
-const mobileDefaults: AboutConfig = {
-  ...desktopDefaults,
-  projectUrl: 'https://github.com/TaXiaoQi/XianYu-Music-Mobile',
-  referenceProjectUrl: 'https://github.com/TaXiaoQi/XianYu-Music-Desktop',
-}
 
 const loading = ref(true)
 const saving = ref(false)
-const platform = ref<'desktop' | 'mobile'>('desktop')
-const defaultConfig = computed(() => (platform.value === 'mobile' ? mobileDefaults : desktopDefaults))
-const form = ref<AboutConfig>({ ...desktopDefaults })
+const platform = ref<AboutPlatformKey>('desktop')
+const defaultConfig = computed(() => aboutDefaultsOf(platform.value))
+const form = ref<AboutConfig>(cloneAboutConfig(aboutDefaultsOf('desktop')))
+const PLATFORMS = ABOUT_PLATFORMS
 
-const PLATFORMS = [
-  { key: 'desktop' as const, label: '桌面端' },
-  { key: 'mobile' as const, label: '移动端' },
-]
-
-function switchPlatform(key: 'desktop' | 'mobile') {
+function switchPlatform(key: AboutPlatformKey) {
   if (platform.value === key || loading.value || saving.value) return
   platform.value = key
   loadConfig()
@@ -120,11 +125,29 @@ async function loadConfig() {
   loading.value = true
   const res = await adminApi<Partial<AboutConfig>>('get_about_config_admin', { platform: platform.value })
   if (res.code === 200 && res.data) {
-    form.value = { ...defaultConfig.value, ...res.data }
+    const defaults = cloneAboutConfig(defaultConfig.value)
+    form.value = {
+      ...defaults,
+      ...res.data,
+      referenceProjects: Array.isArray(res.data.referenceProjects)
+        ? res.data.referenceProjects.map(i => ({ name: i?.name || '', url: i?.url || '' }))
+        : defaults.referenceProjects,
+      acknowledgements: Array.isArray(res.data.acknowledgements)
+        ? res.data.acknowledgements.map(i => ({ name: i?.name || '', url: i?.url || '' }))
+        : defaults.acknowledgements,
+    }
   } else {
     showToast(res.msg || '加载配置失败')
   }
   loading.value = false
+}
+
+function addItem(list: 'referenceProjects' | 'acknowledgements') {
+  form.value[list].push({ name: '', url: '' })
+}
+
+function removeItem(list: 'referenceProjects' | 'acknowledgements', index: number) {
+  form.value[list].splice(index, 1)
 }
 
 async function save() {
@@ -179,17 +202,16 @@ onMounted(loadConfig)
 }
 .platform-tab {
   border: none;
-  border-radius: 9px;
   background: transparent;
-  color: var(--text-light, var(--text-muted));
-  padding: 7px 18px;
-  font-size: 12px;
-  font-weight: 600;
+  color: var(--text-light);
+  padding: 8px 14px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 700;
   cursor: pointer;
-  transition: all 0.2s;
 }
 .platform-tab.active {
-  background: var(--card-solid);
+  background: var(--accent-soft);
   color: var(--accent);
 }
 
@@ -204,33 +226,39 @@ onMounted(loadConfig)
   gap: 6px;
 }
 .about-field label {
-  font-size: 12px;
-  font-weight: 800;
+  font-size: 13px;
+  font-weight: 700;
   color: var(--text-light);
-}
-.about-field .at {
-  margin-top: 0;
 }
 .switch-row {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 4px 0;
-}
-.switch-row input {
-  width: 18px;
-  height: 18px;
-  accent-color: #EC4141;
-}
-.switch-row span {
   font-size: 13px;
   font-weight: 700;
-  color: var(--text);
+  color: var(--text-light);
+}
+.switch-row input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--accent);
+}
+.about-list-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--control-bg, var(--card-solid));
+}
+.about-list-remove {
+  align-self: flex-end;
 }
 .about-hint {
-  font-size: 11px;
-  color: var(--text-muted);
+  margin: 0;
+  font-size: 12px;
   line-height: 1.6;
-  padding: 0 4px;
+  color: var(--text-muted);
 }
 </style>

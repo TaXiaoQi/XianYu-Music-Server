@@ -348,7 +348,11 @@ const filteredList = computed(() => {
 async function loadList(silent = false) {
   if (!silent) loading.value = true
   const res = await adminApi<Wallpaper[]>('list_wallpapers')
-  wallpapers.value = res.code === 200 && res.data ? (Array.isArray(res.data) ? res.data : []) : []
+  if (res.code === 200 && res.data) {
+    wallpapers.value = Array.isArray(res.data) ? res.data : []
+  } else if (!silent) {
+    wallpapers.value = []
+  }
   if (!silent) loading.value = false
 }
 

@@ -275,7 +275,7 @@
 
 <script setup lang="ts">
 defineOptions({ name: 'DeviceBannedView' })
-import { ref, computed, onActivated } from 'vue'
+import { ref, computed, watch, onActivated } from 'vue'
 import { adminApi, showToast } from '@/api/client'
 import { webConfirm, webPrompt, webActionMenu, webInfo } from '@/utils/webDialog'
 import { fmtDateTime } from '@/utils/time'
@@ -328,11 +328,13 @@ const total = ref(0)
 const totalPages = ref(0)
 const platformCounts = ref<Record<string, number>>({ all: 0, desktop: 0, mobile: 0, watch: 0 })
 
+const bannedTotal = ref<number | null>(null)
 const stats = computed(() => {
-  const banned = devices.value.filter(d => d.ban_id).length
+  // 后端返回当前筛选条件下的全量封禁数；拿不到时退回当前页统计（至少不报错）
+  const banned = bannedTotal.value ?? devices.value.filter(d => d.ban_id).length
   return {
     total: total.value,
-    active: total.value - banned,
+    active: Math.max(0, total.value - banned),
     banned,
   }
 })
@@ -356,7 +358,7 @@ async function loadDevices(silent = false) {
   if (!silent || devices.value.length === 0) {
     loading.value = true
   }
-  const res = await adminApi<{ total: number; total_pages: number; platform_counts?: Record<string, number>; list: Device[] }>('list_all_devices', {
+  const res = await adminApi<{ total: number; banned_total?: number; total_pages: number; platform_counts?: Record<string, number>; list: Device[] }>('list_all_devices', {
     page: page.value,
     page_size: pageSize,
     keyword: keyword.value,
@@ -365,6 +367,7 @@ async function loadDevices(silent = false) {
   if (res.code === 200 && res.data) {
     devices.value = res.data.list || []
     total.value = res.data.total
+    bannedTotal.value = typeof res.data.banned_total === 'number' ? res.data.banned_total : null
     totalPages.value = res.data.total_pages
     if (res.data.platform_counts) platformCounts.value = res.data.platform_counts
   } else if (!silent) {
@@ -484,8 +487,26 @@ async function deleteDevice(d: Device) {
 const isBatchMode = ref(false)
 const selectedIds = ref<Set<string>>(new Set())
 const selectedCount = computed(() => selectedIds.value.size)
-const isAllSelected = computed(() => devices.value.length > 0 && selectedIds.value.size === devices.value.length)
+const isAllSelected = computed(() => devices.value.length > 0 && devices.value.every(d => selectedIds.value.has(d.device_id)))
 const batchLoading = ref(false)
+
+// 翻页/筛选后剔除不在当前页的选中项，避免批量操作作用到不可见设备
+watch(devices, (list) => {
+  if (selectedIds.value.size === 0) return
+  const visible = new Set(list.map(d => d.device_id))
+  let changed = false
+  for (const id of Array.from(selectedIds.value)) {
+    if (!visible.has(id)) {
+      selectedIds.value.delete(id)
+      changed = true
+    }
+  }
+  if (changed) selectedIds.value = new Set(selectedIds.value)
+})
+function visibleSelectedIds(): string[] {
+  const visible = new Set(devices.value.map(d => d.device_id))
+  return Array.from(selectedIds.value).filter(id => visible.has(id))
+}
 
 function enterBatchMode() {
   selectedIds.value = new Set()
@@ -513,7 +534,7 @@ function toggleSelectAll() {
 }
 
 async function batchBan() {
-  const ids = [...selectedIds.value]
+  const ids = visibleSelectedIds()
   if (ids.length === 0) return
   const reason = await webPrompt(`请输入封禁选中的 ${ids.length} 台设备的统一原因：`, '', {
     title: '批量封禁', placeholder: '封禁原因（必填）',
@@ -538,7 +559,7 @@ async function batchBan() {
 }
 
 async function batchDelete() {
-  const ids = [...selectedIds.value]
+  const ids = visibleSelectedIds()
   if (ids.length === 0) return
   const ok = await webConfirm(`确定删除选中的 ${ids.length} 台设备的所有记录吗？此操作不可恢复。`, {
     title: '批量删除', confirmText: '确认删除',

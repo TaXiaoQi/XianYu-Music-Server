@@ -3,36 +3,14 @@ use serde_json::{json, Value};
 use sqlx::MySqlPool;
 use sqlx::Row;
 
+use crate::feedback_media::{
+    feedback_stem, save_feedback_attachment, MAX_FEEDBACK_ATTACHMENTS,
+};
 use crate::handlers::helpers::{int_of, parse_body, str_of};
 use crate::response::ReqCtx;
 
 const MAX_FEEDBACK_LOG_CHARS: usize = 500_000;
 const DEFAULT_FEEDBACK_DAILY_LIMIT: i64 = 20;
-const MAX_FEEDBACK_IMAGES: usize = 6;
-const MAX_FEEDBACK_IMAGE_BYTES: usize = 8 * 1024 * 1024;
-
-fn feedback_img_dir() -> std::path::PathBuf {
-    std::path::Path::new("uploads").join("feedback")
-}
-
-fn data_url_to_bytes(data_url: &str) -> Option<Vec<u8>> {
-    let raw = data_url.split_once(',').map(|(_, v)| v).unwrap_or(data_url);
-    use base64::Engine;
-    base64::engine::general_purpose::STANDARD.decode(raw).ok()
-}
-
-fn compress_and_save_feedback_image(bytes: &[u8], name: &str, max_w: u32, quality: u32) -> Option<String> {
-    let encoded = crate::image_compress::compress_jpeg(bytes, max_w, quality)?;
-    let dir = feedback_img_dir();
-    if std::fs::create_dir_all(&dir).is_err() {
-        return None;
-    }
-    let path = dir.join(name);
-    if !crate::image_compress::write_jpeg_file(&encoded, &path) {
-        return None;
-    }
-    Some(format!("/uploads/feedback/{}", name))
-}
 
 fn public_feedback_img_url(ctx: &ReqCtx, url: String) -> String {
     if url.starts_with("http://") || url.starts_with("https://") || url.is_empty() {
@@ -106,8 +84,8 @@ pub async fn submit_feedback(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Respo
     })
     .to_string();
     let raw_images = data.get("images").and_then(|v| v.as_array()).cloned().unwrap_or_default();
-    if raw_images.len() > MAX_FEEDBACK_IMAGES {
-        return ctx.err(400, &format!("最多上传 {} 张图片", MAX_FEEDBACK_IMAGES));
+    if raw_images.len() > MAX_FEEDBACK_ATTACHMENTS {
+        return ctx.err(400, &format!("最多上传 {} 个附件", MAX_FEEDBACK_ATTACHMENTS));
     }
     if ciyuanxi_id.is_empty() {
         return ctx.err(400, "请先登录");
@@ -140,7 +118,8 @@ pub async fn submit_feedback(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Respo
             );
         }
     }
-    // 图片解码+落盘放在身份校验与每日限额之后，防止匿名请求把它当免费算力/存储
+    // 附件解码+落盘放在身份校验与每日限额之后，防止匿名请求把它当免费算力/存储；
+    // 按内容 magic 分流（MP4/GIF 原样落盘、图片压 JPEG）统一走 feedback_media
     let mut image_urls: Vec<String> = Vec::new();
     if !raw_images.is_empty() {
         let ts = std::time::SystemTime::now()
@@ -149,18 +128,7 @@ pub async fn submit_feedback(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Respo
             .unwrap_or(0);
         for (i, img_val) in raw_images.iter().enumerate() {
             let data_url = img_val.as_str().unwrap_or("");
-            if data_url.is_empty() {
-                continue;
-            }
-            if data_url.len() > MAX_FEEDBACK_IMAGE_BYTES {
-                continue;
-            }
-            let bytes = match data_url_to_bytes(data_url) {
-                Some(b) if b.len() <= MAX_FEEDBACK_IMAGE_BYTES => b,
-                _ => continue,
-            };
-            let name = format!("feedback_{}_{}.jpg", ts, i);
-            if let Some(url) = compress_and_save_feedback_image(&bytes, &name, 1600, 82) {
+            if let Some(url) = save_feedback_attachment(data_url, &feedback_stem("feedback", ts, i)) {
                 image_urls.push(public_feedback_img_url(&ctx, url));
             }
         }
