@@ -1,7 +1,7 @@
 [package]
 name = "server"
 version = "0.1.0"
-license = "LicenseRef-XSAL-1.1"
+license = "LicenseRef-XSAL-1.2"
 edition = "2021"
 
 [dependencies]
