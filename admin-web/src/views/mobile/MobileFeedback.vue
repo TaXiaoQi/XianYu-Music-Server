@@ -1208,7 +1208,7 @@ onUnmounted(() => { if (alertPollTimer) { clearInterval(alertPollTimer); alertPo
 .stat-label { font-size: 10px; color: var(--text-muted); }
 
 .toolbar { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.toolbar-group { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-start; min-width: 0; }
+.toolbar-group { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; min-width: 0; }
 .tool-btn {
   flex: 0 0 auto;
   display: inline-flex;
@@ -1687,11 +1687,14 @@ onUnmounted(() => { if (alertPollTimer) { clearInterval(alertPollTimer); alertPo
   cursor: zoom-in; background: var(--control-bg);
 }
 
-/* 常规显示大小（约 360px CSS 视口）适配 */
-@media (max-width: 480px) {
+/* 窄视口兜底（正常移动端已用 480px 固定设计视口，不会触发这里） */
+@media (max-width: 440px) {
   .mobile-page-head {
     flex-direction: column;
     align-items: stretch;
+  }
+  .toolbar-group {
+    justify-content: flex-start;
   }
   .mobile-head-actions {
     width: 100%;

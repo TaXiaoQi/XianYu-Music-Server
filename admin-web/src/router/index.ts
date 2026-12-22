@@ -2,6 +2,7 @@ import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { getToken } from '@/api/client'
 import { isAdminSessionExpired, logoutByIdleTimeout, markAdminActivity } from '@/utils/adminIdleLogout'
 import { isMobileBrowser, toMobilePath } from '@/utils/device'
+import { syncAdminViewport } from '@/utils/mobileViewport'
 
 const routes: RouteRecordRaw[] = [
   {
@@ -412,6 +413,10 @@ router.beforeEach((to, _from, next) => {
     }
     next()
   }
+})
+
+router.afterEach((to) => {
+  syncAdminViewport(to.path)
 })
 
 export default router

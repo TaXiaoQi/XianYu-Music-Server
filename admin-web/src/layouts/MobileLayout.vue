@@ -747,8 +747,8 @@ html[data-theme='dark'] .notify-overlay {
   background: var(--accent-soft);
 }
 
-/* 常规显示大小（约 360px CSS 视口）适配：顶栏和底栏收紧，避免横向溢出 */
-@media (max-width: 480px) {
+/* 窄视口兜底（正常移动端已用 480px 固定设计视口，不会触发这里） */
+@media (max-width: 440px) {
   .mobile-topbar {
     gap: 8px;
     padding-left: 12px;
@@ -811,7 +811,7 @@ html[data-theme='dark'] .notify-overlay {
     margin-right: -20px;
   }
 }
-@media (max-width: 420px) {
+@media (max-width: 400px) {
   .icon-btn.theme-toggle {
     width: 34px;
     padding: 0;
