@@ -310,6 +310,7 @@ fn profile_for_action(action: &str) -> RateProfile {
         | "generate_tv_login_code"
         | "scan_tv_login"
         | "confirm_tv_login"
+        | "thunder_login"
         | "admin_login" => RateProfile {
             name: "auth",
             window_seconds: 60,

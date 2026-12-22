@@ -16,6 +16,7 @@ pub mod sync_store;
 pub mod system;
 pub mod theme;
 pub mod theme_editor;
+pub mod thunder_login;
 pub mod token;
 pub mod upload;
 pub mod wallpaper;
@@ -158,6 +159,7 @@ pub async fn dispatch(action: &str, body: &str, ctx: ReqCtx, pool: &MySqlPool) -
         "email_reset_password" => email_auth::reset_password(body, ctx, pool).await,
         "email_get_profile" => email_auth::get_profile(body, ctx, pool).await,
         // watch 联动（手表↔手机 设备在线状态；命令中继走 watch_relay WebSocket）
+        "thunder_login" => thunder_login::thunder_login(body, ctx, pool).await,
         "watch_phone_ping" => watch::watch_phone_ping(body, ctx, pool).await,
         "watch_phone_query" => watch::watch_phone_query(body, ctx, pool).await,
         _ => {

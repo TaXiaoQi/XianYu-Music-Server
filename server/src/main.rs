@@ -278,6 +278,37 @@ async fn handle_api(
 
     let ctx = response::ReqCtx::new((*state.config).clone(), &headers, Some(&peer_ip));
 
+    // 客户端渠道闸门：官方服务器可配置只接受 official 构建，隔离社区自编译客户端。
+    // 少数被官网 / TV 编辑器 / 后台页面直接调用的公共 action 不做渠道限制。
+    const CHANNEL_EXEMPT_ACTIONS: [&str; 5] = [
+        "share_download",
+        "get_deploy_doc",
+        "generate_tv_login_code",
+        "poll_tv_login_status",
+        "get_site_logo",
+    ];
+    if !CHANNEL_EXEMPT_ACTIONS.contains(&action.as_str()) {
+        let client_channel = config::normalize_client_channel(
+            headers.get("x-xy-channel").and_then(|v| v.to_str().ok()),
+        );
+        if !state.config.allows_client_channel(&client_channel) {
+            tracing::warn!(
+                "client channel rejected: action={} channel={} ip={}",
+                action,
+                client_channel,
+                ctx.client_ip
+            );
+            return ctx.json(
+                403,
+                "客户端渠道不受支持：请使用官方客户端，或连接自部署服务器",
+                Some(serde_json::json!({
+                    "error": "client_channel_rejected",
+                    "channel": client_channel,
+                })),
+            );
+        }
+    }
+
     let no_sign: [&str; 23] = [
         "install", "check", "get_source_status", "upload_avatar",
         "deduct_master_quota", "get_master_quota_usage",

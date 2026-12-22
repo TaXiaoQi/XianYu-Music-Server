@@ -96,6 +96,8 @@ const USER_BOUND_ACTIONS: &[&str] = &[
     // account lifecycle
     "delete_account",
     "preverify_delete_account",
+    // cloud provider server-side login relay (must be bound to logged-in account)
+    "thunder_login",
     // watch 联动：设备在线状态（需本账号 token）；命令中继走 watch_relay WebSocket
     "watch_phone_ping",
     "watch_phone_query",
