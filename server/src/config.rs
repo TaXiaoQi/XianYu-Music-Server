@@ -13,6 +13,13 @@ pub struct Config {
     pub db_charset: String,
     pub api_secret: String,
     pub api_timestamp_tolerance: i64,
+    // 允许接入的客户端构建渠道（逗号分隔或 JSON 数组）：
+    // - official：官方打包客户端（CI 注入 XY_BUILD_CHANNEL=official）
+    // - community：社区自编译客户端（源码默认构建）
+    // - legacy：未携带 X-XY-Channel 头的旧客户端
+    // 源码默认全部允许，保证自部署开箱即用；官方部署建议逐步收紧为 ["official"]。
+    #[serde(default = "default_allowed_client_channels")]
+    pub allowed_client_channels: Vec<String>,
     // 过渡期旧密钥（轮换后仍接受其签名/密文，待客户端全量更新后删除该配置）。
     // 2026-10-28 轮换：acca7562… 因客户端源码泄露（渗透报告 V-01）转入此槽位。
     #[serde(default)]
@@ -56,6 +63,9 @@ pub struct Config {
     // 为空时 qq_share_sign 接口返回错误，即关闭鸿蒙端 QQ 分享签名能力。
     #[serde(default)]
     pub qq_app_key: String,
+    // 迅雷云盘网页版 client_secret（仅服务端持有；为空 = 关闭 Watch 端迅雷账密登录中转）
+    #[serde(default)]
+    pub thunder_client_secret: String,
     #[serde(default = "default_true")]
     pub require_user_token: bool,
     // 仅当服务端处于受信反向代理（nginx）之后时才置 true：直连部署下
@@ -124,6 +134,40 @@ fn default_pow_difficulty() -> u32 {
     20
 }
 
+pub(crate) fn default_allowed_client_channels() -> Vec<String> {
+    vec![
+        CLIENT_CHANNEL_OFFICIAL.to_string(),
+        CLIENT_CHANNEL_COMMUNITY.to_string(),
+        CLIENT_CHANNEL_LEGACY.to_string(),
+    ]
+}
+
+pub const CLIENT_CHANNEL_OFFICIAL: &str = "official";
+pub const CLIENT_CHANNEL_COMMUNITY: &str = "community";
+pub const CLIENT_CHANNEL_LEGACY: &str = "legacy";
+
+/// 规范化客户端上报的渠道：缺失/空白视为 legacy，其余转小写。
+pub fn normalize_client_channel(raw: Option<&str>) -> String {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(value) => value.to_ascii_lowercase(),
+        None => CLIENT_CHANNEL_LEGACY.to_string(),
+    }
+}
+
+/// 解析逗号分隔的渠道列表（去空白、转小写、丢弃空项）。
+pub fn parse_client_channels(raw: &str) -> Vec<String> {
+    raw.split(',')
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn channel_is_allowed(channels: &[String], channel: &str) -> bool {
+    channels
+        .iter()
+        .any(|allowed| allowed.eq_ignore_ascii_case(channel))
+}
+
 const KNOWN_DEFAULT_SECRET: &str = "bf027fedb4d1b4f969c10495f12f17042bf0de02de128200";
 
 impl Config {
@@ -168,7 +212,21 @@ impl Config {
                 .filter(|s| !s.is_empty())
                 .collect();
         }
+        if let Ok(v) = env::var("ALLOWED_CLIENT_CHANNELS") {
+            cfg.allowed_client_channels = parse_client_channels(&v);
+        }
+        cfg.allowed_client_channels = cfg
+            .allowed_client_channels
+            .iter()
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect();
         Ok(cfg)
+    }
+
+    /// 当前配置是否允许该客户端渠道接入。
+    pub fn allows_client_channel(&self, channel: &str) -> bool {
+        channel_is_allowed(&self.allowed_client_channels, channel)
     }
 
     pub fn validate_security(&self) -> Result<(), String> {
@@ -195,6 +253,28 @@ impl Config {
         }
         if self.jwt_secret == self.api_secret {
             return Err("jwt_secret 与 api_secret 不能相同：管理员令牌签名密钥与客户端 API 密钥必须各自独立，避免一处泄露全线失守".to_string());
+        }
+        if self.allowed_client_channels.is_empty() {
+            return Err(
+                "allowed_client_channels 不能为空：可选 official / community / legacy（逗号分隔）"
+                    .to_string(),
+            );
+        }
+        for channel in &self.allowed_client_channels {
+            if !matches!(
+                channel.as_str(),
+                CLIENT_CHANNEL_OFFICIAL | CLIENT_CHANNEL_COMMUNITY | CLIENT_CHANNEL_LEGACY
+            ) {
+                return Err(format!(
+                    "allowed_client_channels 含未知渠道「{channel}」：仅支持 official / community / legacy"
+                ));
+            }
+        }
+        if !self.allows_client_channel(CLIENT_CHANNEL_LEGACY) {
+            tracing::info!(
+                "客户端渠道策略：仅允许 {:?} 接入（缺失 X-XY-Channel 的旧客户端将被拒绝）",
+                self.allowed_client_channels
+            );
         }
         if let Some(prev) = &self.api_secret_previous {
             if prev.trim().is_empty() {
@@ -250,6 +330,9 @@ impl Config {
                 .ok()
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty()),
+            allowed_client_channels: env::var("ALLOWED_CLIENT_CHANNELS")
+                .map(|v| parse_client_channels(&v))
+                .unwrap_or_else(|_| default_allowed_client_channels()),
             api_timestamp_tolerance: env::var("API_TIMESTAMP_TOLERANCE").ok().and_then(|s| s.parse().ok()).unwrap_or(900),
             admin_username: env::var("ADMIN_USERNAME").unwrap_or_else(|_| "admin".into()),
             admin_base_url: env::var("ADMIN_BASE_URL").unwrap_or_default(),
@@ -273,6 +356,7 @@ impl Config {
             public_base_url: env::var("PUBLIC_BASE_URL").unwrap_or_default(),
             share_base_url: env::var("SHARE_BASE_URL").unwrap_or_default(),
             qq_app_key: env::var("QQ_APP_KEY").unwrap_or_default(),
+            thunder_client_secret: env::var("THUNDER_CLIENT_SECRET").unwrap_or_default(),
             require_user_token: env::var("REQUIRE_USER_TOKEN")
                 .ok()
                 .map(|v| v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("yes"))
@@ -289,5 +373,42 @@ impl Config {
                 .collect(),
             fallback: FallbackSection::default(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_missing_or_blank_channel_as_legacy() {
+        assert_eq!(normalize_client_channel(None), CLIENT_CHANNEL_LEGACY);
+        assert_eq!(normalize_client_channel(Some("")), CLIENT_CHANNEL_LEGACY);
+        assert_eq!(normalize_client_channel(Some("  ")), CLIENT_CHANNEL_LEGACY);
+        assert_eq!(normalize_client_channel(Some(" Official ")), CLIENT_CHANNEL_OFFICIAL);
+        assert_eq!(normalize_client_channel(Some("community")), CLIENT_CHANNEL_COMMUNITY);
+    }
+
+    #[test]
+    fn parse_channel_list_trims_and_lowercases() {
+        assert_eq!(
+            parse_client_channels(" Official , community ,, "),
+            vec![CLIENT_CHANNEL_OFFICIAL.to_string(), CLIENT_CHANNEL_COMMUNITY.to_string()]
+        );
+        assert!(parse_client_channels(" , ").is_empty());
+    }
+
+    #[test]
+    fn channel_policy_matches_allowed_only() {
+        let official_only = vec![CLIENT_CHANNEL_OFFICIAL.to_string()];
+        assert!(channel_is_allowed(&official_only, "official"));
+        assert!(!channel_is_allowed(&official_only, "community"));
+        assert!(!channel_is_allowed(&official_only, "legacy"));
+
+        let all = default_allowed_client_channels();
+        assert!(channel_is_allowed(&all, "official"));
+        assert!(channel_is_allowed(&all, "community"));
+        assert!(channel_is_allowed(&all, "legacy"));
+        assert!(!channel_is_allowed(&all, "unknown"));
     }
 }

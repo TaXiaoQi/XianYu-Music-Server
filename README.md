@@ -911,3 +911,7 @@ systemctl start xianyu
 ## 许可
 
 本项目基于弦予源码可见协议（XianYu Source-Available License，XSAL）1.2 授权发布，SPDX 标识：`LicenseRef-XSAL-1.2`，完整协议文本见 [LICENSE](LICENSE)。允许个人非商业自编译、修改、服务端自部署及累计不超过 500 人的小范围非商业分发，禁止商业使用。
+
+## 客户端渠道策略
+
+服务端支持按 `X-XY-Channel` 请求头区分官方客户端（`official`）、社区自编译客户端（`community`）与未携带该头的旧客户端（`legacy`），通过 `ALLOWED_CLIENT_CHANNELS` 环境变量或 `config.json` 的 `allowed_client_channels` 配置允许接入的渠道（默认 `official,community,legacy`）。官方部署建议按 `official,legacy` → `official` 逐步收紧。详见 `docs/CLIENT_CHANNEL_POLICY.md`。
