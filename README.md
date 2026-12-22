@@ -122,18 +122,66 @@
 
 ## 架构设计
 
-服务端采用 **Rust + Axum 纯 API 服务** 架构，管理后台前端由服务端直接托管静态文件。整体分为客户端接口（`/api`）、后台接口（`/admin/api`）、静态资源（`/uploads`）三条通道。
+服务端采用 **Rust + Axum 纯 API 服务** 架构，管理后台前端由服务端直接托管静态文件。整体分为客户端接口（`/api`）、后台接口（`/admin/api`）、静态资源（`/uploads`）三条通道，并附带分享落地页、主题编辑器、腕上联动中继与发布配置静态接口。
 
 ![弦予音乐服务端架构](docs/architecture.svg)
 
 ### 整体分层
 
-```text
-请求 → Axum Router
-        ├── /api         → handle_api        （客户端接口，action 分发）
-        ├── /admin/api   → handle_admin_api  （后台接口，JWT 鉴权）
-        ├── /uploads     → ServeDir          （静态资源：头像/壁纸/APK）
-        └── 其他         → admin-web dist    （后台前端页面，Spa fallback）
+```mermaid
+flowchart TB
+    subgraph CLIENTS[客户端与管理后台]
+        clients["桌面端 / 移动端 / 腕上端<br/>HMAC-SHA256 签名 + 可选 AES 加密"]
+        adminUi["admin-web（Vue 3 + Vite + Pinia）<br/>Bearer JWT 后台页面"]
+    end
+
+    subgraph ENTRY[Axum 组合根 · server/src/main.rs]
+        router["路由与中间件<br/>/api · /admin/api · /uploads · /s/:id · /theme-editor · /watch-relay<br/>CORS 白名单 · Compression · 静态托管 / SPA fallback"]
+    end
+
+    subgraph ADAPTER[接入与协议层]
+        api["handle_api<br/>读取请求体 → 签名校验 → AES 解密 → 限流 → action 分发"]
+        adminApi["handle_admin_api<br/>Bearer JWT 鉴权 → action 分发"]
+        extra["serve_site_config · share_landing · watch_relay · theme_editor<br/>netdisk 直链 · 封面与静态资源"]
+    end
+
+    subgraph BIZ[业务与用例层]
+        handlers["handlers/<br/>auth · email_auth · settings · social · sync · reporting<br/>upload · wallpaper · playlist · trial · watch · thunder_login ..."]
+        admin["admin/<br/>users · feedback · audit · wallpaper · dashboard · logs<br/>version · config_file · theme · source ..."]
+        rec["recommend/ 垂直切片<br/>service.rs：用例编排 + 缓存<br/>domain.rs：纯规则/打分<br/>repo.rs：MySQL 读写"]
+    end
+
+    subgraph INFRA[共享与基础设施]
+        shared["shared/<br/>JSON 字段解析 · 版本比较 · 随机串等纯工具"]
+        storage["storage/<br/>同步快照存储 sync_store"]
+        base["response · config · sign/signer · rate_limit<br/>db · schema · debug（无库本地缓存降级）<br/>audit_policy · site_config_store · feedback_media · platform_catalog"]
+    end
+
+    subgraph DATA[数据与外部依赖]
+        mysql[("MySQL 8.0+")]
+        local[("data/debug/state.json")]
+        mail["SMTP / 邮件 API · Turnstile / hCaptcha"]
+    end
+
+    clients -->|/api| router
+    adminUi -->|/admin/api| router
+    router --> api
+    router --> adminApi
+    router --> extra
+    api --> handlers
+    adminApi --> admin
+    handlers --> rec
+    handlers --> shared
+    handlers --> storage
+    handlers --> base
+    admin --> shared
+    admin --> storage
+    admin --> base
+    extra --> base
+    rec --> base
+    base --> mysql
+    base -. 数据库不可用降级 .-> local
+    handlers -. 验证码/邮件发送 .-> mail
 ```
 
 服务端是纯 API 服务，非 `/api`、`/admin/api`、`/uploads` 的路由统一返回 JSON 404（`{code:404,msg:"接口不存在",data:null}`）。
@@ -158,18 +206,32 @@
 
 ```text
 server/src/
-├── main.rs          # 入口 + 双入口路由 + 鉴权/解密/限流管线
+├── main.rs          # 组合根：入口 + 双入口路由 + 鉴权/解密/限流管线 + SPA 静态托管
+├── handlers/        # 客户端业务：auth/email_auth/settings/social/reporting/sync/upload/wallpaper/playlist/system/trial/watch/netdisk/thunder_login 等
+├── admin/           # 后台业务：users/feedback/audit/wallpaper/dashboard/logs/db/config_file/version/theme/source/site_config 等
+├── recommend/       # 推荐垂直切片：service（用例/缓存）+ domain（纯规则）+ repo（MySQL 读写）
+├── shared/          # 跨 handler/admin 复用的纯工具（JSON 字段解析、版本比较、随机串等）
+├── storage/         # 通用持久化基础设施（同步快照 sync_store）
+├── sign.rs          # 签名验证 + AES 加解密
+├── signer.rs        # 服务端签名器
 ├── config.rs        # config.json + 环境变量双通道配置
 ├── db.rs            # MySQL 连接池（10 连接）
 ├── schema.rs        # 建表 + ensure_column 平滑补列（兼容旧库）
-├── sign.rs          # 签名验证 + AES 加解密
 ├── rate_limit.rs    # API 限流
 ├── response.rs      # 统一响应 {code,msg,data} + 加密响应
 ├── debug.rs         # 无数据库时的本地缓存降级模式
 ├── audit_policy.rs  # 审核策略
-├── handlers/        # 客户端业务：auth/email_auth/settings/social/reporting/sync/upload/wallpaper/playlist/system
-└── admin/           # 后台业务：users/feedback/audit/wallpaper/dashboard/logs/db/config_file/prettyid/version 等
+├── site_config_store.rs / platform_catalog.rs / feedback_media.rs / image_compress.rs
+└── watch_relay.rs   # 腕上联动中继
 ```
+
+### 分层依赖约束
+
+- **组合根**：`main.rs` 负责路由挂载、AppState、连接池/建表、静态托管与中间件装配；业务分支不写在入口函数里。
+- **接入层**：`handlers/` 与 `admin/` 负责 HTTP 参数解析、鉴权上下文与统一响应适配，业务规则与 SQL 不散落在路由层；`recommend/` 为垂直切片模板——`handlers/recommend.rs`（HTTP 适配）→ `recommend/service.rs`（用例编排/缓存）→ `recommend/domain.rs`（纯规则，不依赖 axum/sqlx/ReqCtx）+ `recommend/repo.rs`（仅 MySQL 读写）。
+- **公共基础设施**：`shared/`、`storage/`、`response.rs`、`config.rs`、`sign*.rs`、`rate_limit.rs`、`db.rs`、`schema.rs` 等可被接入层与后台复用；不再让模块互相引用私有工具函数。
+- **前后台边界**：`handlers` / `admin` 共享 `shared`、`storage` 与领域 service；当前仍有部分 `admin` 模块直接复用 `handlers::*` 的模板/服务函数，后续按 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) 下沉到领域 service，新代码禁止新增互相直接依赖实现。
+- **降级路径**：MySQL 不可用时由 `debug.rs` 切换到本地 `data/debug/state.json` 缓存模式，后台与客户端接口仍可启动。
 
 ### 关键设计决策
 
