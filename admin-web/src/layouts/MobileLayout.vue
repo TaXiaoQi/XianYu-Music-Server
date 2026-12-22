@@ -19,7 +19,7 @@
             <path d="M3 12h18M12 3c2.7 2.6 4 5.6 4 9s-1.3 6.4-4 9c-2.7-2.6-4-5.6-4-9s1.3-6.4 4-9z"/>
           </svg>
         </button>
-        <button class="icon-btn theme-toggle" :title="`当前：${theme.modeLabel}`" @click="langOpen = false; themeOpen = true">
+        <button class="icon-btn theme-toggle" :title="`当前：${theme.modeLabel}`" :aria-label="`当前：${theme.modeLabel}`" @click="langOpen = false; themeOpen = true">
           <svg v-if="theme.isDark" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z" />
           </svg>
@@ -29,13 +29,13 @@
           </svg>
           <span class="theme-label">{{ theme.modeLabel }}</span>
         </button>
-        <button class="logout-btn" @click="handleLogout">
+        <button class="logout-btn" title="退出登录" aria-label="退出登录" @click="handleLogout">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4"/>
             <polyline points="16 17 21 12 16 7"/>
             <line x1="21" y1="12" x2="9" y2="12"/>
           </svg>
-          退出
+          <span class="logout-label">退出</span>
         </button>
       </div>
     </header>
@@ -282,7 +282,10 @@ async function handleLogout() {
     var(--page-bg);
 }
 .mobile-layout {
+  width: 100%;
+  min-width: 0;
   min-height: 100vh;
+  overflow-x: clip;
   color: var(--text);
   padding-bottom: calc(74px + env(safe-area-inset-bottom));
 }
@@ -294,20 +297,25 @@ async function handleLogout() {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  min-width: 0;
   padding: calc(14px + env(safe-area-inset-top)) 16px 12px;
   background: color-mix(in srgb, var(--page-bg) 82%, transparent);
   border-bottom: 1px solid var(--border);
   backdrop-filter: blur(18px);
 }
 .mobile-kicker {
+  flex-shrink: 0;
   font-size: 20px;
   line-height: 1.2;
   color: var(--text);
   font-weight: 900;
   letter-spacing: -0.03em;
+  white-space: nowrap;
 }
 .top-actions {
   display: flex;
+  align-items: center;
+  flex-shrink: 0;
   gap: 8px;
 }
 .icon-btn {
@@ -378,6 +386,8 @@ async function handleLogout() {
   flex-shrink: 0;
 }
 .mobile-main {
+  width: 100%;
+  min-width: 0;
   padding: 14px;
   padding-bottom: calc(92px + env(safe-area-inset-bottom));
   min-height: 100dvh;
@@ -735,5 +745,79 @@ html[data-theme='dark'] .notify-overlay {
   color: var(--accent);
   border-color: var(--accent);
   background: var(--accent-soft);
+}
+
+/* 常规显示大小（约 360px CSS 视口）适配：顶栏和底栏收紧，避免横向溢出 */
+@media (max-width: 480px) {
+  .mobile-topbar {
+    gap: 8px;
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+  .mobile-kicker {
+    font-size: 18px;
+    letter-spacing: -0.02em;
+  }
+  .top-actions {
+    gap: 6px;
+  }
+  .icon-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 12px;
+  }
+  .theme-toggle,
+  .logout-btn {
+    width: auto;
+    height: 34px;
+    gap: 4px;
+    padding: 0 9px;
+    font-size: 12px;
+  }
+  .mobile-main {
+    padding: 12px;
+    padding-bottom: calc(92px + env(safe-area-inset-bottom));
+  }
+  .mobile-tabbar {
+    left: 8px;
+    right: 8px;
+    bottom: max(8px, env(safe-area-inset-bottom));
+    gap: 2px;
+    padding: 6px;
+    border-radius: 22px;
+  }
+  .mobile-tabbar a {
+    gap: 3px;
+    padding: 5px 2px 6px;
+    border-radius: 14px;
+    font-size: 10px;
+  }
+  .tab-icon {
+    width: 22px;
+    height: 22px;
+  }
+  .tab-icon :deep(svg) {
+    width: 19px;
+    height: 19px;
+  }
+  .notify-overlay {
+    padding: 20px 12px;
+  }
+  .notify-dialog {
+    max-width: calc(100vw - 24px);
+  }
+  .notify-actions {
+    margin-left: -20px;
+    margin-right: -20px;
+  }
+}
+@media (max-width: 420px) {
+  .icon-btn.theme-toggle {
+    width: 34px;
+    padding: 0;
+  }
+  .theme-label {
+    display: none;
+  }
 }
 </style>
