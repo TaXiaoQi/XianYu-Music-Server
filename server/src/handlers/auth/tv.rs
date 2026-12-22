@@ -11,7 +11,7 @@ pub async fn generate_tv_login_code(body: &str, ctx: ReqCtx, pool: &MySqlPool) -
         .bind(&device_id)
         .execute(pool)
         .await;
-    let code = crate::handlers::helpers::random_hex(16);
+    let code = crate::shared::helpers::random_hex(16);
     let ip = ctx.client_ip.clone();
     let result = sqlx::query("INSERT INTO tv_login_codes (code, device_id, status, ip, location, expires_at) VALUES (?,?,'pending',?,?,DATE_ADD(NOW(), INTERVAL 5 MINUTE))")
         .bind(&code)

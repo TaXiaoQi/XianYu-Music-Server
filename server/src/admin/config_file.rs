@@ -3,7 +3,7 @@ use serde_json::{json, Map, Number, Value};
 use sqlx::MySqlPool;
 
 use super::{err, log_operation, ok, AdminCtx};
-use crate::handlers::helpers::{bool_of, int_of, parse_body, str_of};
+use crate::shared::helpers::{bool_of, int_of, parse_body, str_of};
 
 fn config_path() -> std::path::PathBuf {
     std::path::Path::new("config.json").to_path_buf()

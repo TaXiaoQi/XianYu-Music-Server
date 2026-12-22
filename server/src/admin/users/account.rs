@@ -4,7 +4,7 @@ use sqlx::MySqlPool;
 use sqlx::Row;
 
 use super::*;
-use crate::handlers::helpers::{default_nickname, int_of, parse_body, str_of, validate_ciyuanxi_id, validate_nickname};
+use crate::shared::helpers::{default_nickname, int_of, parse_body, str_of, validate_ciyuanxi_id, validate_nickname};
 
 
 pub async fn get_users(body: &str, _ctx: &AdminCtx, pool: &MySqlPool) -> Response {
@@ -329,7 +329,7 @@ pub async fn get_user_plugins(body: &str, _ctx: &AdminCtx, pool: &MySqlPool) -> 
         return ok("ok", json!({ "nickname": username, "plugins": [], "uploaded_at": Value::Null }));
     }
     // 插件快照已迁入 user_sync_files 表，经 read_snapshot 读取（含旧文件懒迁移）
-    let save_data = match crate::handlers::sync_store::read_snapshot(pool, &ciyuanxi_id, "plugins.json").await {
+    let save_data = match crate::storage::sync_store::read_snapshot(pool, &ciyuanxi_id, "plugins.json").await {
         Ok(v) => v,
         Err(_) => {
             return ok("ok", json!({ "nickname": username, "ciyuanxi_id": ciyuanxi_id, "plugins": [], "plugin_count": 0, "uploaded_at": Value::Null }));
@@ -384,7 +384,7 @@ pub async fn get_user_playlists(body: &str, _ctx: &AdminCtx, pool: &MySqlPool) -
         return ok("ok", json!({ "nickname": username, "playlists": [], "uploaded_at": Value::Null }));
     }
     // 歌单快照已迁入 user_sync_files 表，经 read_snapshot 读取（含旧文件懒迁移）
-    let save_data = match crate::handlers::sync_store::read_snapshot(pool, &ciyuanxi_id, "playlists.json").await {
+    let save_data = match crate::storage::sync_store::read_snapshot(pool, &ciyuanxi_id, "playlists.json").await {
         Ok(v) => v,
         Err(_) => {
             return ok("ok", json!({ "nickname": username, "ciyuanxi_id": ciyuanxi_id, "playlists": [], "playlist_count": 0, "song_total": 0, "uploaded_at": Value::Null }));
@@ -448,7 +448,7 @@ pub async fn delete_user_sync_playlist(body: &str, ctx: &AdminCtx, pool: &MySqlP
     // 否则并发请求会先读到同一份旧快照，后写者覆盖前者的删除。
     static SNAPSHOT_RMW_LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
     let _rmw_guard = SNAPSHOT_RMW_LOCK.get_or_init(|| tokio::sync::Mutex::new(())).lock().await;
-    let mut save_data = match crate::handlers::sync_store::read_snapshot(pool, &ciyuanxi_id, "playlists.json").await {
+    let mut save_data = match crate::storage::sync_store::read_snapshot(pool, &ciyuanxi_id, "playlists.json").await {
         Ok(v) => v,
         Err(_) => return err(404, "该用户暂无歌单同步数据"),
     };
@@ -487,7 +487,7 @@ pub async fn delete_user_sync_playlist(body: &str, ctx: &AdminCtx, pool: &MySqlP
     if let Some(obj) = save_data.as_object_mut() {
         obj.insert("stats".into(), json!({ "playlist_count": pl_count, "song_total": song_total }));
     }
-    if !crate::handlers::sync_store::write_snapshot(pool, &ciyuanxi_id, "playlists.json", &save_data).await {
+    if !crate::storage::sync_store::write_snapshot(pool, &ciyuanxi_id, "playlists.json", &save_data).await {
         return err(500, "歌单快照写入失败");
     }
     log_operation(
@@ -523,7 +523,7 @@ pub async fn get_user_favorites(body: &str, _ctx: &AdminCtx, pool: &MySqlPool) -
         return ok("ok", json!({ "nickname": username, "favorites": [], "uploaded_at": Value::Null }));
     }
     // 收藏快照已迁入 user_sync_files 表，经 read_snapshot 读取（含旧文件懒迁移）
-    let save_data = match crate::handlers::sync_store::read_snapshot(pool, &ciyuanxi_id, "favorites.json").await {
+    let save_data = match crate::storage::sync_store::read_snapshot(pool, &ciyuanxi_id, "favorites.json").await {
         Ok(v) => v,
         Err(_) => {
             return ok("ok", json!({ "nickname": username, "ciyuanxi_id": ciyuanxi_id, "favorites": [], "favorite_count": 0, "uploaded_at": Value::Null }));

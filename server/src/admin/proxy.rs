@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 use sqlx::MySqlPool;
 
 use super::{err, proxy_response, AdminCtx};
-use crate::handlers::helpers::{parse_body, str_of};
+use crate::shared::helpers::{parse_body, str_of};
 use crate::sign;
 
 fn local_api_base(ctx: &AdminCtx) -> String {

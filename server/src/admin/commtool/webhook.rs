@@ -6,7 +6,7 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 use super::*;
-use crate::handlers::helpers::{parse_body, str_of};
+use crate::shared::helpers::{parse_body, str_of};
 
 const WH_KEY_ENABLED: &str = "webhook_enabled";
 const WH_KEY_URL: &str = "webhook_url";

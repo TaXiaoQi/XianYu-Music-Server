@@ -4,7 +4,7 @@ use sqlx::MySqlPool;
 use sqlx::Row;
 
 use super::{err, log_operation, ok, AdminCtx};
-use crate::handlers::helpers::{int_of, parse_body, str_of};
+use crate::shared::helpers::{int_of, parse_body, str_of};
 
 const SOURCE_NAMES: [(&str, &str); 5] = [
     ("kg", "酷狗音乐"),

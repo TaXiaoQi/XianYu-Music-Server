@@ -4,7 +4,7 @@ use sqlx::MySqlPool;
 use sqlx::Row;
 
 use super::{log_operation, ok, AdminCtx};
-use crate::handlers::helpers::{parse_body, str_of};
+use crate::shared::helpers::{parse_body, str_of};
 
 async fn read_setting(pool: &MySqlPool, key: &str) -> Option<String> {
     sqlx::query("SELECT setting_value FROM server_settings WHERE setting_key = ? LIMIT 1")

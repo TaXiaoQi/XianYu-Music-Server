@@ -9,7 +9,7 @@ pub(crate) use serde_json::json;
 pub(crate) use sqlx::MySqlPool;
 pub(crate) use sqlx::Row;
 
-pub(crate) use crate::handlers::helpers::{
+pub(crate) use crate::shared::helpers::{
     default_nickname, parse_body, str_of, validate_ciyuanxi_id, validate_nickname,
 };
 pub(crate) use crate::handlers::token;

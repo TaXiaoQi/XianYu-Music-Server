@@ -4,7 +4,7 @@ use sqlx::MySqlPool;
 use sqlx::Row;
 
 use super::{err, is_valid_email, log_operation, ok, AdminCtx};
-use crate::handlers::helpers::{bool_of, int_of, parse_body, str_of};
+use crate::shared::helpers::{bool_of, int_of, parse_body, str_of};
 
 pub const NOTIFY_MODULES: [&str; 4] = ["wallpaper", "avatar", "nickname", "feedback"];
 

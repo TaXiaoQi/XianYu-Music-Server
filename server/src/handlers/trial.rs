@@ -8,7 +8,7 @@
 use axum::response::Response;
 use sqlx::{MySqlPool, Row};
 
-use crate::handlers::helpers::{parse_body, str_of};
+use crate::shared::helpers::{parse_body, str_of};
 use crate::response::ReqCtx;
 
 const TRIAL_DURATION_MS: i64 = 30 * 24 * 60 * 60 * 1000;

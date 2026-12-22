@@ -5,7 +5,7 @@ use sqlx::Row;
 use std::collections::HashMap;
 
 use super::{err, log_operation, ok, AdminCtx};
-use crate::handlers::helpers::{int_of, parse_body, str_of};
+use crate::shared::helpers::{int_of, parse_body, str_of};
 
 fn backup_dir() -> std::path::PathBuf {
     std::path::Path::new("beifen").to_path_buf()
@@ -349,7 +349,7 @@ async fn count_playlists_total(pool: &MySqlPool) -> i64 {
     .await
     .unwrap_or_default();
     for (content,) in gz_rows {
-        match crate::handlers::sync_store::decode_content(&content) {
+        match crate::storage::sync_store::decode_content(&content) {
             Some(v) => {
                 total += v
                     .get("playlists")
@@ -382,7 +382,7 @@ async fn sync_group_detail(pool: &MySqlPool, key: &str, page_num: i64, page_size
         let mut seen: i64 = 0;
         let end = offset + page_size;
         'outer: for (uid, content) in snapshots {
-            let v = crate::handlers::sync_store::decode_content(&content).unwrap_or(Value::Null);
+            let v = crate::storage::sync_store::decode_content(&content).unwrap_or(Value::Null);
             if let Some(list) = v.get("playlists").and_then(|x| x.as_array()) {
                 for p in list {
                     if seen >= offset && seen < end {

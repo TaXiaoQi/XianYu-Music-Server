@@ -88,7 +88,7 @@ pub(crate) fn feedback_stem(prefix: &str, ts: u128, index: usize) -> String {
         prefix,
         ts,
         index,
-        crate::handlers::helpers::random_hex(6)
+        crate::shared::helpers::random_hex(6)
     )
 }
 

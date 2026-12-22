@@ -155,8 +155,8 @@ pub fn client_ip(headers: &HeaderMap, trust_proxy: bool, peer_ip: Option<&str>) 
     )
 }
 
-pub use crate::handlers::helpers::is_valid_email;
-pub use crate::handlers::helpers::{int_of, str_of};
+pub use crate::shared::helpers::is_valid_email;
+pub use crate::shared::helpers::{int_of, str_of};
 
 /// 读取时间列：兼容 DATETIME（NaiveDateTime）与字符串时间，空值返回空串
 pub fn datetime_col(row: &sqlx::mysql::MySqlRow, col: &str) -> String {

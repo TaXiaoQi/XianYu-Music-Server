@@ -3,7 +3,7 @@ use serde_json::json;
 use sqlx::{MySqlPool, Row};
 
 use super::{err, log_operation, ok, AdminCtx};
-use crate::handlers::helpers::{parse_body, str_of};
+use crate::shared::helpers::{parse_body, str_of};
 
 pub const DEFAULT_USER_AGREEMENT_TITLE: &str = "弦予音乐用户协议";
 

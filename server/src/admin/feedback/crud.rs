@@ -5,7 +5,7 @@ use sqlx::Row;
 
 use super::{err, log_operation, ok, row_to_value, AdminCtx};
 use crate::feedback_media::{feedback_stem, save_feedback_attachment};
-use crate::handlers::helpers::{bool_of, int_of, parse_body, str_of};
+use crate::shared::helpers::{bool_of, int_of, parse_body, str_of};
 use super::*;
 
 pub async fn list_feedback(body: &str, _ctx: &AdminCtx, pool: &MySqlPool) -> Response {

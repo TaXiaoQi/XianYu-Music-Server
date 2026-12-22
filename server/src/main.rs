@@ -8,11 +8,14 @@ mod handlers;
 mod image_compress;
 mod platform_catalog;
 mod rate_limit;
+mod recommend;
 mod response;
 mod schema;
+mod shared;
 mod sign;
 mod signer;
 mod site_config_store;
+mod storage;
 mod watch_relay;
 
 use axum::body::Body;
@@ -207,7 +210,7 @@ async fn main() -> anyhow::Result<()> {
         });
         let rec_pool = pool.clone();
         tokio::spawn(async move {
-            handlers::recommend_rank::maintenance_loop(rec_pool).await;
+            recommend::service::maintenance_loop(rec_pool).await;
         });
     }
 

@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use sha1::Sha1;
 use sqlx::{MySqlPool, Row};
 
-use crate::handlers::helpers::{int_of, parse_body, str_of};
+use crate::shared::helpers::{int_of, parse_body, str_of};
 use crate::response::ReqCtx;
 
 const SHARE_MIN_MINUTES: i64 = 5;

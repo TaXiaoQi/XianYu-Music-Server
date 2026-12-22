@@ -70,7 +70,7 @@ pub async fn send_verify_code(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Resp
     if cnt2 >= 10 {
         return ctx.err(429, "请求过于频繁，请稍后再试");
     }
-    let code = format!("{:06}", crate::handlers::helpers::random_int(100000, 999999));
+    let code = format!("{:06}", crate::shared::helpers::random_int(100000, 999999));
     let _ = sqlx::query("INSERT INTO email_verify_codes (email, code, type, ip, expired_at) VALUES (?,?,?,?,DATE_ADD(NOW(), INTERVAL 10 MINUTE))")
         .bind(&email)
         .bind(&code)

@@ -2,14 +2,14 @@ use axum::response::Response;
 use serde_json::{json, Value};
 use sqlx::MySqlPool;
 
-use crate::handlers::helpers::{parse_body, str_of};
+use crate::shared::helpers::{parse_body, str_of};
 use crate::handlers::sync_diff;
 use crate::handlers::sync_merge;
-use crate::handlers::sync_store::{now_str, now_ts, read_snapshot, write_snapshot};
+use crate::storage::sync_store::{now_str, now_ts, read_snapshot, write_snapshot};
 use crate::response::ReqCtx;
 
 // 存储层已迁至 sync_store / sync_merge；旧引用路径保持可用。
-pub use crate::handlers::sync_store::{backfill_legacy_sync_files, delete_user_sync_data};
+pub use crate::storage::sync_store::{backfill_legacy_sync_files, delete_user_sync_data};
 
 // ===== 删除广播账本 =====
 // 「删除全部/删除云端」后条目已从快照移除，但其他端仍持有本地副本，且会在

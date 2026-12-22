@@ -4,7 +4,7 @@ use sqlx::MySqlPool;
 use sqlx::Row;
 
 use super::{err, log_operation, ok, AdminCtx};
-use crate::handlers::helpers::{int_of, parse_body, str_of};
+use crate::shared::helpers::{int_of, parse_body, str_of};
 
 const DEFAULT_WALLPAPER_UPLOAD_LIMIT: i64 = 20;
 const DEFAULT_WALLPAPER_VIDEO_MAX_MB: i64 = 50;

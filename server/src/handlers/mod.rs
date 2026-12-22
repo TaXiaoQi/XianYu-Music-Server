@@ -1,11 +1,9 @@
 pub mod auth;
 pub mod email_auth;
 pub mod entitlement;
-pub mod helpers;
 pub mod netdisk;
 pub mod plugin_service;
 pub mod recommend;
-pub mod recommend_rank;
 pub mod reporting;
 pub mod settings;
 pub mod share;
@@ -13,7 +11,6 @@ pub mod social;
 pub mod sync;
 pub mod sync_diff;
 pub mod sync_merge;
-pub mod sync_store;
 pub mod system;
 pub mod theme;
 pub mod theme_editor;
@@ -50,8 +47,8 @@ pub async fn dispatch(action: &str, body: &str, ctx: ReqCtx, pool: &MySqlPool) -
         "input_stats" => reporting::input_stats(body, ctx, pool).await,
         "get_hot_search" => reporting::get_hot_search(body, ctx, pool).await,
         "get_daily_recommend" => recommend::get_daily_recommend(body, ctx, pool).await,
-        "score_daily_recommend" => recommend_rank::score_daily_recommend(body, ctx, pool).await,
-        "report_recommend_events" => recommend_rank::report_recommend_events(body, ctx, pool).await,
+        "score_daily_recommend" => recommend::score_daily_recommend(body, ctx, pool).await,
+        "report_recommend_events" => recommend::report_recommend_events(body, ctx, pool).await,
         "report_daily_dislike" => recommend::report_daily_dislike(body, ctx, pool).await,
         "report_daily_like" => recommend::report_daily_like(body, ctx, pool).await,
         "open" => reporting::app_open(body, ctx, pool).await,

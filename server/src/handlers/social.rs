@@ -6,7 +6,7 @@ use sqlx::Row;
 use crate::feedback_media::{
     feedback_stem, save_feedback_attachment, MAX_FEEDBACK_ATTACHMENTS,
 };
-use crate::handlers::helpers::{int_of, parse_body, str_of};
+use crate::shared::helpers::{int_of, parse_body, str_of};
 use crate::response::ReqCtx;
 
 const MAX_FEEDBACK_LOG_CHARS: usize = 500_000;

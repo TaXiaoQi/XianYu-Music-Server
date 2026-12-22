@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 use sqlx::MySqlPool;
 
 use super::{err, log_operation, ok, AdminCtx};
-use crate::handlers::helpers::{int_of, parse_body, str_of};
+use crate::shared::helpers::{int_of, parse_body, str_of};
 use crate::site_config_store;
 
 fn announcements_path() -> std::path::PathBuf {

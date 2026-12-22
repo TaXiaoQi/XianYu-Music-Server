@@ -23,31 +23,31 @@ pub async fn get_captcha(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Response 
         .await;
 
     let ops = ['+', '-', '×', '÷'];
-    let op = ops[crate::handlers::helpers::random_int(0, 3) as usize];
+    let op = ops[crate::shared::helpers::random_int(0, 3) as usize];
     let (left, right, answer) = match op {
         '+' => {
-            let a = crate::handlers::helpers::random_int(1, 9);
-            let b = crate::handlers::helpers::random_int(1, 9);
+            let a = crate::shared::helpers::random_int(1, 9);
+            let b = crate::shared::helpers::random_int(1, 9);
             (a, b, a + b)
         }
         '-' => {
-            let a = crate::handlers::helpers::random_int(2, 9);
-            let b = crate::handlers::helpers::random_int(1, a - 1);
+            let a = crate::shared::helpers::random_int(2, 9);
+            let b = crate::shared::helpers::random_int(1, a - 1);
             (a, b, a - b)
         }
         '×' => {
-            let a = crate::handlers::helpers::random_int(1, 9);
-            let b = crate::handlers::helpers::random_int(1, 9);
+            let a = crate::shared::helpers::random_int(1, 9);
+            let b = crate::shared::helpers::random_int(1, 9);
             (a, b, a * b)
         }
         '÷' => {
-            let a = crate::handlers::helpers::random_int(1, 9);
-            let b = crate::handlers::helpers::random_int(1, 9);
+            let a = crate::shared::helpers::random_int(1, 9);
+            let b = crate::shared::helpers::random_int(1, 9);
             (a * b, b, a)
         }
         _ => unreachable!(),
     };
-    let captcha_id = crate::handlers::helpers::random_hex(16);
+    let captcha_id = crate::shared::helpers::random_hex(16);
     let answer = answer.to_string();
     let question = format!("{} {} {} = ?", left, op, right);
 

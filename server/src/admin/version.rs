@@ -5,7 +5,7 @@ use sqlx::MySqlPool;
 use sqlx::Row;
 
 use super::{err, log_operation, ok, row_to_value, AdminCtx};
-use crate::handlers::helpers::{compare_version_code, int_of, parse_body, str_of};
+use crate::shared::helpers::{compare_version_code, int_of, parse_body, str_of};
 use crate::platform_catalog::{default_system, normalize_pkg, normalize_system, system_label};
 use crate::site_config_store;
 
