@@ -81,8 +81,8 @@ md5(x-timestamp + x-nonce + raw_body + api_secret)
 | action | 处理函数 | 说明 |
 |--------|----------|------|
 | `get_daily_recommend` | `recommend::get_daily_recommend` | 每日推荐算法下发（需登录，token 属主校验） |
-| `score_daily_recommend` | `recommend_rank::score_daily_recommend` | 服务端统一打分/去重/多样性重排（需登录，token 属主校验） |
-| `report_recommend_events` | `recommend_rank::report_recommend_events` | 日推行为事件上报（需登录，token 属主校验） |
+| `score_daily_recommend` | `recommend::score_daily_recommend` | 服务端统一打分/去重/多样性重排（需登录，token 属主校验） |
+| `report_recommend_events` | `recommend::report_recommend_events` | 日推行为事件上报（需登录，token 属主校验） |
 | `report_daily_like` | `recommend::report_daily_like` | 日推喜欢/收藏/加歌单反馈（需登录，token 属主校验） |
 | `report_daily_dislike` | `recommend::report_daily_dislike` | 日推不喜欢反馈（需登录，token 属主校验） |
 

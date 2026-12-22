@@ -4,7 +4,7 @@ use sqlx::MySqlPool;
 use sqlx::Row;
 
 use super::{err, log_operation, ok, AdminCtx};
-use crate::handlers::helpers::{int_of, parse_body};
+use crate::shared::helpers::{int_of, parse_body};
 
 pub async fn delete_user_playlist(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Response {
     let data = parse_body(body);

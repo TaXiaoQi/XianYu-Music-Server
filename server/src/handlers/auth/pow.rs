@@ -43,8 +43,8 @@ pub async fn get_pow_challenge(_body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Re
         .config
         .pow_difficulty
         .clamp(POW_DIFFICULTY_MIN, POW_DIFFICULTY_MAX);
-    let salt = crate::handlers::helpers::random_hex(16);
-    let challenge_id = crate::handlers::helpers::random_hex(16);
+    let salt = crate::shared::helpers::random_hex(16);
+    let challenge_id = crate::shared::helpers::random_hex(16);
 
     let result = sqlx::query(
         "INSERT INTO pow_challenges (challenge_id, salt, difficulty, ip, expires_at) VALUES (?,?,?,?,DATE_ADD(NOW(), INTERVAL ? MINUTE))",

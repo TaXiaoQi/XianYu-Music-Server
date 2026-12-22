@@ -12,7 +12,7 @@ pub(crate) use std::collections::HashMap;
 pub(crate) use std::sync::{Mutex, OnceLock};
 pub(crate) use std::time::{Duration, Instant};
 
-pub(crate) use crate::handlers::helpers::{compare_version_code, parse_body, str_of};
+pub(crate) use crate::shared::helpers::{compare_version_code, parse_body, str_of};
 pub(crate) use crate::response::ReqCtx;
 
 pub use about::{

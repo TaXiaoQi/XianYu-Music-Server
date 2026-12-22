@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use sqlx::MySqlPool;
 
 use crate::admin::wallpaper::sha256_hex;
-use crate::handlers::helpers::{compare_version_code, parse_body, str_of};
+use crate::shared::helpers::{compare_version_code, parse_body, str_of};
 use crate::response::ReqCtx;
 
 // 插件服务：格式判定 / 订阅解析（bakav2 拼包）/ 更新检查 / 格式规则下发。

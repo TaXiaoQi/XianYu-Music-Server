@@ -4,7 +4,7 @@ use sqlx::{MySqlPool, Row};
 
 use crate::admin::wallpaper::{is_mp4, read_global_wallpaper_video_max, sha256_hex};
 use crate::audit_policy::{self, AuditDecision};
-use crate::handlers::helpers::{parse_body, str_of};
+use crate::shared::helpers::{parse_body, str_of};
 use crate::response::ReqCtx;
 
 const DEFAULT_WALLPAPER_UPLOAD_LIMIT: i64 = 20;

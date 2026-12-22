@@ -9,7 +9,7 @@ pub(crate) use serde_json::{json, Value};
 pub(crate) use sqlx::MySqlPool;
 pub(crate) use sqlx::Row;
 
-pub(crate) use crate::handlers::helpers::{is_valid_email, parse_body, random_int, str_of};
+pub(crate) use crate::shared::helpers::{is_valid_email, parse_body, random_int, str_of};
 pub(crate) use crate::response::ReqCtx;
 
 pub use captcha::{get_captcha_config, get_turnstile_config, load_captcha_config, verify_captcha_token};

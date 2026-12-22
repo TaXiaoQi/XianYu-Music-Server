@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use crate::admin;
 use crate::config::Config;
-use crate::handlers::helpers::{extract_id, parse_body, random_hex, random_int, str_of, validate_nickname};
+use crate::shared::helpers::{extract_id, parse_body, random_hex, random_int, str_of, validate_nickname};
 use crate::response::ReqCtx;
 
 const DEBUG_DIR: &str = "data/debug";

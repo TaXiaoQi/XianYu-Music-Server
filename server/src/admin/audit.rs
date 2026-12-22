@@ -5,7 +5,7 @@ use sqlx::Row;
 
 use super::{err, log_operation, ok, AdminCtx};
 use crate::audit_policy::{self, AuditExternalConfig, BannedWordsConfig};
-use crate::handlers::helpers::{bool_of, int_of, parse_body, str_of};
+use crate::shared::helpers::{bool_of, int_of, parse_body, str_of};
 
 async fn ensure_avatar_table(pool: &MySqlPool) {
     for stmt in crate::schema::table_statements().iter() {

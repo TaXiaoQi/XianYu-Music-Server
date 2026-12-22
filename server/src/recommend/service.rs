@@ -1,0 +1,325 @@
+//! 每日推荐应用服务层：编排领域规则、仓储与进程内缓存，不依赖 HTTP 框架。
+
+use serde_json::{json, Value};
+use sqlx::MySqlPool;
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+use xianyu_core::music::recommend::build_algorithm;
+
+use crate::recommend::domain::{
+    self, DailyProfile, ParsedRecommendEvent, PendingCatalog, ScoreCommand,
+};
+use crate::recommend::repo;
+
+const ALGO_CACHE_TTL: Duration = Duration::from_secs(600);
+const ALGO_CACHE_MAX_ENTRIES: usize = 1024;
+const SCORE_CACHE_TTL: Duration = Duration::from_secs(300);
+const SCORE_CACHE_MAX_ENTRIES: usize = 512;
+
+#[derive(Debug)]
+pub enum RecommendError {
+    Unavailable,
+    Database(sqlx::Error),
+}
+
+impl std::fmt::Display for RecommendError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RecommendError::Unavailable => write!(f, "recommend service unavailable"),
+            RecommendError::Database(e) => write!(f, "recommend storage error: {e}"),
+        }
+    }
+}
+
+impl From<sqlx::Error> for RecommendError {
+    fn from(value: sqlx::Error) -> Self {
+        RecommendError::Database(value)
+    }
+}
+
+pub struct EventReportOutcome {
+    pub accepted: i64,
+    pub received: usize,
+}
+
+// ─── 服务端内存缓存 ────────────────────────────────────────────────
+
+struct AlgoCacheEntry {
+    date: String,
+    algo: Value,
+    at: Instant,
+}
+
+struct ScoreCacheEntry {
+    at: Instant,
+    value: Value,
+}
+
+static ALGO_CACHE: OnceLock<Mutex<HashMap<String, AlgoCacheEntry>>> = OnceLock::new();
+static SCORE_CACHE: OnceLock<Mutex<HashMap<String, ScoreCacheEntry>>> = OnceLock::new();
+
+fn algo_cache_get(ciyuanxi_id: &str, date: &str) -> Option<Value> {
+    let cache = ALGO_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = cache.lock().ok()?;
+    let expired = |e: &AlgoCacheEntry| e.date != date || e.at.elapsed() > ALGO_CACHE_TTL;
+    match guard.get(ciyuanxi_id) {
+        Some(entry) if !expired(entry) => Some(entry.algo.clone()),
+        Some(_) => {
+            guard.remove(ciyuanxi_id);
+            None
+        }
+        None => None,
+    }
+}
+
+fn algo_cache_put(ciyuanxi_id: String, date: String, algo: Value) {
+    let cache = ALGO_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() >= ALGO_CACHE_MAX_ENTRIES {
+            guard.clear();
+        }
+        guard.insert(ciyuanxi_id, AlgoCacheEntry { date, algo, at: Instant::now() });
+    }
+}
+
+fn algo_cache_remove(ciyuanxi_id: &str) {
+    if let Some(cache) = ALGO_CACHE.get() {
+        if let Ok(mut guard) = cache.lock() {
+            guard.remove(ciyuanxi_id);
+        }
+    }
+}
+
+fn score_cache_get(key: &str) -> Option<Value> {
+    let cache = SCORE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = cache.lock().ok()?;
+    match guard.get(key) {
+        Some(entry) if entry.at.elapsed() <= SCORE_CACHE_TTL => Some(entry.value.clone()),
+        Some(_) => {
+            guard.remove(key);
+            None
+        }
+        None => None,
+    }
+}
+
+fn score_cache_put(key: String, value: Value) {
+    let cache = SCORE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() >= SCORE_CACHE_MAX_ENTRIES {
+            guard.retain(|_, e| e.at.elapsed() <= SCORE_CACHE_TTL);
+            if guard.len() >= SCORE_CACHE_MAX_ENTRIES {
+                guard.clear();
+            }
+        }
+        guard.insert(key, ScoreCacheEntry { at: Instant::now(), value });
+    }
+}
+
+fn score_cache_remove_user(ciyuanxi_id: &str) {
+    if let Some(cache) = SCORE_CACHE.get() {
+        if let Ok(mut guard) = cache.lock() {
+            let prefix = format!("{ciyuanxi_id}|");
+            guard.retain(|k, _| !k.starts_with(&prefix));
+        }
+    }
+}
+
+/// 用户画像/反馈变化后清理该用户的两级服务端缓存。
+pub fn invalidate_user(ciyuanxi_id: &str) {
+    algo_cache_remove(ciyuanxi_id);
+    score_cache_remove_user(ciyuanxi_id);
+}
+
+async fn current_date(pool: &MySqlPool) -> Result<String, RecommendError> {
+    let today = repo::current_cn_date(pool).await?;
+    if today.is_empty() {
+        return Err(RecommendError::Unavailable);
+    }
+    Ok(today)
+}
+
+fn build_algo_value(ciyuanxi_id: &str, today: &str, profile: &DailyProfile) -> Value {
+    let algo_dsl = build_algorithm(
+        ciyuanxi_id,
+        today,
+        &profile.top_artists,
+        &profile.top_songs,
+        profile.total_plays,
+        profile.active_days,
+        profile.exclusions.clone(),
+    );
+    serde_json::to_value(&algo_dsl).unwrap_or_else(|_| json!({}))
+}
+
+// ─── 日推算法下发 ─────────────────────────────────────────────────
+
+pub async fn get_daily_algorithm(
+    pool: &MySqlPool,
+    ciyuanxi_id: &str,
+) -> Result<Value, RecommendError> {
+    let today = current_date(pool).await?;
+    if let Some(algo) = algo_cache_get(ciyuanxi_id, &today) {
+        return Ok(algo);
+    }
+    let profile = repo::load_daily_profile(pool, ciyuanxi_id).await;
+    let algo = build_algo_value(ciyuanxi_id, &today, &profile);
+    algo_cache_put(ciyuanxi_id.to_string(), today, algo.clone());
+    Ok(algo)
+}
+
+// ─── 统一打分 ────────────────────────────────────────────────────
+
+pub async fn score_daily_recommend(
+    pool: &MySqlPool,
+    ciyuanxi_id: &str,
+    mut cmd: ScoreCommand,
+) -> Result<Value, RecommendError> {
+    let today = current_date(pool).await?;
+    let signature = domain::candidates_signature(&cmd.candidates, cmd.include_pool);
+    let cache_key = format!("{ciyuanxi_id}|{today}|{}|{signature}", cmd.limit);
+    if let Some(cached) = score_cache_get(&cache_key) {
+        return Ok(cached);
+    }
+
+    let profile = repo::load_daily_profile(pool, ciyuanxi_id).await;
+    let algo = build_algo_value(ciyuanxi_id, &today, &profile);
+
+    if cmd.include_pool {
+        let pool_candidates = repo::load_pool_candidates(pool).await;
+        cmd.candidates.extend(pool_candidates);
+    }
+
+    let song_keys: Vec<String> = cmd.candidates.iter().map(|c| c.song_key.clone()).collect();
+    let catalog = repo::load_catalog_stats(pool, &song_keys).await;
+    let score_ctx = domain::build_context(&profile, &algo, catalog);
+    let (selected, excluded, duplicates) =
+        domain::rank_candidates(cmd.candidates.clone(), &score_ctx, cmd.limit);
+
+    // 候选元数据逐步沉淀到统一目录与来源别名（只保留实际可复用的来源 ID）
+    repo::upsert_catalog(pool, &cmd.candidates).await;
+    repo::upsert_aliases(pool, &cmd.candidates).await;
+
+    let items: Vec<Value> = selected
+        .iter()
+        .enumerate()
+        .map(|(idx, item)| item.to_item_json(idx + 1))
+        .collect();
+
+    let result = json!({
+        "version": 1,
+        "date": today,
+        "model_version": domain::MODEL_VERSION,
+        "daily_seed": score_ctx.daily_seed,
+        "limit": cmd.limit,
+        "total_candidates": cmd.candidates.len(),
+        "excluded": excluded,
+        "duplicates": duplicates,
+        "items": items,
+    });
+
+    score_cache_put(cache_key, result.clone());
+    Ok(result)
+}
+
+// ─── 行为事件 / 反馈 ──────────────────────────────────────────────
+
+pub async fn report_recommend_events(
+    pool: &MySqlPool,
+    ciyuanxi_id: &str,
+    events: &[ParsedRecommendEvent],
+    received: usize,
+) -> Result<EventReportOutcome, RecommendError> {
+    let mut accepted: i64 = 0;
+    let mut pending: HashMap<String, PendingCatalog> = HashMap::new();
+
+    for ev in events {
+        match repo::insert_recommend_event(pool, ciyuanxi_id, ev).await {
+            Ok(true) => {
+                accepted += 1;
+                match pending.get_mut(&ev.song_key) {
+                    Some(entry) => entry.merge_event(ev),
+                    None => {
+                        let mut entry = PendingCatalog::new(ev);
+                        entry.merge_event(ev);
+                        pending.insert(ev.song_key.clone(), entry);
+                    }
+                }
+            }
+            Ok(false) => {}
+            Err(e) => {
+                tracing::warn!("recommend_events insert failed: {e}");
+                return Err(RecommendError::Database(e));
+            }
+        }
+    }
+
+    for (key, p) in &pending {
+        if let Err(e) = repo::apply_catalog_event_counts(pool, key, p).await {
+            tracing::warn!("song_catalog counter update failed: {e}");
+        }
+    }
+
+    Ok(EventReportOutcome { accepted, received })
+}
+
+pub async fn report_daily_dislike(
+    pool: &MySqlPool,
+    ciyuanxi_id: &str,
+    song_name: &str,
+    singer: &str,
+) {
+    let _ = repo::insert_daily_dislike(pool, ciyuanxi_id, song_name, singer).await;
+    invalidate_user(ciyuanxi_id);
+}
+
+pub async fn report_daily_like(
+    pool: &MySqlPool,
+    ciyuanxi_id: &str,
+    songs: &[(String, String)],
+    signal_type: &str,
+) -> i64 {
+    let mut saved = 0i64;
+    for (song_name, singer) in songs {
+        let song_name = domain::clip_chars(song_name.trim(), 200);
+        let singer = domain::clip_chars(singer.trim(), 200);
+        if song_name.is_empty() {
+            continue;
+        }
+        if repo::insert_daily_like(pool, ciyuanxi_id, &song_name, &singer, signal_type).await {
+            saved += 1;
+        }
+    }
+    invalidate_user(ciyuanxi_id);
+    saved
+}
+
+// ─── 后台维护 ─────────────────────────────────────────────────────
+
+/// 单轮维护（供后台任务与测试调用）。
+pub async fn run_maintenance_once(pool: &MySqlPool) {
+    let pruned = repo::prune_recommend_events(pool).await;
+    repo::prune_candidate_pool(pool).await;
+    if let Err(e) = repo::aggregate_recommend_metrics(pool).await {
+        tracing::warn!("recommend metrics aggregate failed: {e}");
+    }
+    if let Err(e) = repo::refresh_catalog_hot_score(pool).await {
+        tracing::warn!("recommend hot score refresh failed: {e}");
+    }
+    if let Err(e) = repo::rebuild_candidate_pool(pool).await {
+        tracing::warn!("recommend candidate pool rebuild failed: {e}");
+    }
+    if pruned > 0 {
+        tracing::info!("recommend maintenance pruned {pruned} expired events");
+    }
+}
+
+/// 后台低频维护循环：启动 2 分钟后跑首轮，此后每 30 分钟一轮。
+pub async fn maintenance_loop(pool: MySqlPool) {
+    tokio::time::sleep(Duration::from_secs(120)).await;
+    loop {
+        run_maintenance_once(&pool).await;
+        tokio::time::sleep(Duration::from_secs(1800)).await;
+    }
+}

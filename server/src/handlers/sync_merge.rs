@@ -1,7 +1,7 @@
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::sync_store::{now_str, now_ts};
+use crate::storage::sync_store::{now_str, now_ts};
 
 /// 歌单同步 song_hash 判定/重算单点（Core `music::sync_song_hash`）。
 /// Server 侧仅保留计数器 + warn 日志观测面，键值结果一律以 Core 为准。

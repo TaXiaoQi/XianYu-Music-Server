@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 use sqlx::{MySqlPool, Row};
 
 use super::{err, log_operation, ok, row_to_value, AdminCtx};
-use crate::handlers::helpers::{int_of, parse_body, str_of};
+use crate::shared::helpers::{int_of, parse_body, str_of};
 
 pub async fn list_error_logs(body: &str, _ctx: &AdminCtx, pool: &MySqlPool) -> Response {
     let data = parse_body(body);

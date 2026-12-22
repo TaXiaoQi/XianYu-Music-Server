@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 use sqlx::MySqlPool;
 
 use super::*;
-use crate::handlers::helpers::{int_of, parse_body, str_of};
+use crate::shared::helpers::{int_of, parse_body, str_of};
 
 pub async fn claim_feedback(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Response {
     let data = parse_body(body);

@@ -3,7 +3,7 @@ use serde_json::json;
 use sqlx::MySqlPool;
 
 use super::{err, log_operation, ok, AdminCtx};
-use crate::handlers::helpers::{parse_body, str_of};
+use crate::shared::helpers::{parse_body, str_of};
 
 const SITE_LOGO_KEY: &str = "site_logo_url";
 const SITE_ICP_KEY: &str = "site_icp_number";

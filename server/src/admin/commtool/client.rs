@@ -7,7 +7,7 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 use super::*;
-use crate::handlers::helpers::{int_of, parse_body, str_of};
+use crate::shared::helpers::{int_of, parse_body, str_of};
 
 /// 固定每 5 秒轮询配置与连接状态；重连尝试按后台配置的间隔（5-3600 秒）节流。
 /// 不在循环开头直接 sleep(reconnect_interval)，避免关闭自动重连或修改配置后要等很久才生效。

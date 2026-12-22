@@ -117,7 +117,7 @@ const VIEW_OTHER_ACTIONS: &[&str] = &[
 ];
 
 pub async fn issue(pool: &MySqlPool, ciyuanxi_id: &str, device_id: &str) -> String {
-    let token = crate::handlers::helpers::random_hex(32);
+    let token = crate::shared::helpers::random_hex(32);
     let _ = sqlx::query("DELETE FROM user_tokens WHERE ciyuanxi_id = ? AND device_id = ?")
         .bind(ciyuanxi_id)
         .bind(device_id)

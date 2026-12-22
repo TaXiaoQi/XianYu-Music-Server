@@ -4,7 +4,7 @@ use sqlx::MySqlPool;
 use sqlx::Row;
 
 use crate::audit_policy::{self, AuditDecision};
-use crate::handlers::helpers::{extract_id, parse_body, str_of, validate_ciyuanxi_id, validate_nickname};
+use crate::shared::helpers::{extract_id, parse_body, str_of, validate_ciyuanxi_id, validate_nickname};
 use crate::handlers::TODAY_CN;
 use crate::response::ReqCtx;
 
@@ -37,7 +37,7 @@ pub async fn get_user_info(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Respons
         String::new()
     };
     let role = if owned {
-        crate::handlers::helpers::resolve_role_by_email(pool, &email).await
+        crate::shared::helpers::resolve_role_by_email(pool, &email).await
     } else {
         "member".to_string()
     };

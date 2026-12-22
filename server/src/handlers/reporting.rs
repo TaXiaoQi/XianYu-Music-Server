@@ -3,7 +3,7 @@ use serde_json::json;
 use sqlx::MySqlPool;
 use sqlx::Row;
 
-use crate::handlers::helpers::{int_of, parse_body, str_of};
+use crate::shared::helpers::{int_of, parse_body, str_of};
 use crate::response::ReqCtx;
 
 pub async fn error(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Response {

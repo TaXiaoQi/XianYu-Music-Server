@@ -3,7 +3,7 @@ use serde_json::{json, Map, Value};
 use sqlx::{MySqlPool, Row};
 
 use crate::audit_policy::{self, AuditDecision};
-use crate::handlers::helpers::{int_of, parse_body, str_of};
+use crate::shared::helpers::{int_of, parse_body, str_of};
 use crate::response::ReqCtx;
 
 const DEFAULT_THEME_UPLOAD_LIMIT: i64 = 20;

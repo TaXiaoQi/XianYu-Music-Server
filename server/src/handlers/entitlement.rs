@@ -3,7 +3,7 @@
 use axum::response::Response;
 use sqlx::{MySqlPool, Row};
 
-use crate::handlers::helpers::{extract_id, parse_body};
+use crate::shared::helpers::{extract_id, parse_body};
 use crate::response::ReqCtx;
 
 fn now_ms() -> i64 {

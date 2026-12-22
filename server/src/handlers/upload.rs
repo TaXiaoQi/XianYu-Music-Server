@@ -3,7 +3,7 @@ use serde_json::json;
 use sqlx::MySqlPool;
 
 use crate::audit_policy::{self, AuditDecision};
-use crate::handlers::helpers::{parse_body, random_hex, str_of};
+use crate::shared::helpers::{parse_body, random_hex, str_of};
 use crate::response::ReqCtx;
 
 fn data_url_to_bytes(data_url: &str) -> Option<Vec<u8>> {

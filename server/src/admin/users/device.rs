@@ -4,7 +4,7 @@ use sqlx::MySqlPool;
 use sqlx::Row;
 
 use super::*;
-use crate::handlers::helpers::{int_of, parse_body, str_of};
+use crate::shared::helpers::{int_of, parse_body, str_of};
 
 
 pub async fn list_banned_devices(body: &str, _ctx: &AdminCtx, pool: &MySqlPool) -> Response {
@@ -756,7 +756,7 @@ pub async fn get_device_plugins(body: &str, _ctx: &AdminCtx, pool: &MySqlPool) -
     }
 
     // 插件快照已迁入 user_sync_files 表，经 read_snapshot 读取（含旧文件懒迁移）
-    let save_data = match crate::handlers::sync_store::read_snapshot(pool, &ciyuanxi_id, "plugins.json").await {
+    let save_data = match crate::storage::sync_store::read_snapshot(pool, &ciyuanxi_id, "plugins.json").await {
         Ok(v) => v,
         Err(_) => {
             return ok("ok", json!({ "device_id": device_id, "nickname": nickname, "ciyuanxi_id": ciyuanxi_id, "plugins": [], "plugin_count": 0, "uploaded_at": Value::Null }));
