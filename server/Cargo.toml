@@ -38,7 +38,7 @@ lettre = { version = "0.11", default-features = false, features = ["tokio1-rustl
 flate2 = "1"
 # 纯契约子集（cloud::parser/lanzou、fallback_verify、mf_script、music::recommend/sync_song_hash、plugins::error_patterns/format_rules、version 等）
 # default-features=false 关闭 Core 的 full feature（QuickJS/音频/SQLite/DLNA 等重依赖），Server 只编译纯契约子集
-xianyu_core = { git = "https://github.com/TaXiaoQi/XianYu-Music-Core.git", rev = "8fbed6d", default-features = false }
+xianyu_core = { git = "https://github.com/TaXiaoQi/XianYu-Music-Core.git", rev = "465b0f5", default-features = false }
 
 # 生产环境(Linux)专用：同步快照可达 16MB，高频上传下 glibc malloc 堆碎片化
 # 会让 RSS 爬到数百 MB 后不回落（2026-11-07 排查结论，非泄漏而是碎片）。
