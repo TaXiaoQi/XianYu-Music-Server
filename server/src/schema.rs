@@ -1263,4 +1263,27 @@ static TABLE_STATEMENTS: &[&str] = &[
             `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
             PRIMARY KEY (`stat_date`, `scene`, `model_version`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+        "CREATE TABLE IF NOT EXISTS `trial_records` (
+            `device_hash` char(64) NOT NULL,
+            `trial_start_ms` bigint(20) NOT NULL,
+            `max_seen_ms` bigint(20) NOT NULL,
+            `created_at` bigint(20) NOT NULL,
+            `updated_at` bigint(20) NOT NULL,
+            PRIMARY KEY (`device_hash`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+        "CREATE TABLE IF NOT EXISTS `user_entitlements` (
+            `id` bigint(20) NOT NULL AUTO_INCREMENT,
+            `user_id` varchar(64) NOT NULL DEFAULT '',
+            `product_id` varchar(64) NOT NULL DEFAULT '',
+            `source` varchar(32) NOT NULL DEFAULT '',
+            `status` varchar(16) NOT NULL DEFAULT 'active',
+            `transaction_id` varchar(255) NOT NULL DEFAULT '',
+            `original_transaction_id` varchar(255) NOT NULL DEFAULT '',
+            `granted_at` bigint(20) NOT NULL DEFAULT 0,
+            `expires_at` bigint(20) NULL,
+            `revoked_at` bigint(20) NULL,
+            PRIMARY KEY (`id`),
+            UNIQUE KEY `uk_source_tx` (`source`, `transaction_id`),
+            KEY `idx_user` (`user_id`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
 ];
