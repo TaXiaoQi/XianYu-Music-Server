@@ -946,6 +946,11 @@ html[data-theme='dark'] .web-dialog-btn.cancel:hover { background: rgba(255, 255
 }
 
 /* ---------- 手机端适配 ---------- */
+html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+}
+img, video { max-width: 100%; }
 @media (max-width: 768px) {
     .sidebar {
         position: fixed;
