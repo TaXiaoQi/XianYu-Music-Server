@@ -77,6 +77,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn email_token_round_trip_uses_crypto_provider() {
+        let cfg = test_config();
+        let token = sign_email_token(&cfg, 42, "user@example.com");
+        assert!(!token.is_empty(), "sign_email_token 不应返回空串");
+        let claims = verify_email_token(&cfg, &token).expect("邮箱 JWT 应可正常验签");
+        assert_eq!(claims.sub, 42);
+        assert_eq!(claims.email, "user@example.com");
+    }
+
     // ===== 邮箱格式校验测试 =====
 
     #[test]
