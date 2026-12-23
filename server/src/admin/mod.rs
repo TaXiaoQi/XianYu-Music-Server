@@ -546,3 +546,62 @@ pub async fn dispatch(action: &str, body: &str, ctx: AdminCtx, pool: &MySqlPool)
         _ => err(404, "未知操作"),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_config() -> crate::config::Config {
+        crate::config::Config {
+            db_host: "127.0.0.1".into(),
+            db_port: 3306,
+            db_name: "test".into(),
+            db_user: "root".into(),
+            db_pass: "".into(),
+            db_charset: "utf8mb4".into(),
+            api_secret: "test_secret".into(),
+            api_secret_previous: None,
+            api_timestamp_tolerance: 300,
+            allowed_client_channels: crate::config::default_allowed_client_channels(),
+            admin_username: "admin".into(),
+            admin_password: "admin".into(),
+            listen_addr: "0.0.0.0:0".into(),
+            jwt_secret: "test_jwt_secret_key".into(),
+            email_api_primary: "http://localhost/a".into(),
+            email_api_backup: "http://localhost/b".into(),
+            email_sender: "test@localhost".into(),
+            email_password: "pass".into(),
+            captcha_secret: "".into(),
+            turnstile_secret: "".into(),
+            hcaptcha_secret: "".into(),
+            local_debug_no_db: false,
+            static_dir: "../admin-web/dist".into(),
+            public_base_url: "".into(),
+            admin_base_url: "".into(),
+            share_base_url: "".into(),
+            pow_required: false,
+            pow_difficulty: 20,
+            require_user_token: false,
+            trust_proxy: true,
+            cors_origins: Vec::new(),
+            qq_app_key: String::new(),
+            thunder_client_secret: String::new(),
+            fallback: crate::config::FallbackSection::default(),
+        }
+    }
+
+    #[test]
+    fn admin_jwt_round_trip_uses_crypto_provider() {
+        let cfg = test_config();
+        let token = sign_token(&cfg, 7, "tester", "super_admin");
+        assert!(!token.is_empty(), "sign_token 不应返回空串");
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let header = format!("Bearer {}", token);
+        let claims = rt
+            .block_on(verify_token(&cfg, Some(&header), None))
+            .expect("admin JWT 应可正常验签");
+        assert_eq!(claims.sub, 7);
+        assert_eq!(claims.username, "tester");
+        assert_eq!(claims.role, "super_admin");
+    }
+}
