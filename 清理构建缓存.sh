@@ -37,6 +37,9 @@ ITEMS=()
 [ -d "$ROOT/server/data/debug" ] && ITEMS+=("$ROOT/server/data/debug|本地调试临时存储")
 [ -d "$ROOT/admin-web/dist" ] && ITEMS+=("$ROOT/admin-web/dist|前端构建输出 dist")
 [ -d "$ROOT/admin-web/node_modules/.vite" ] && ITEMS+=("$ROOT/admin-web/node_modules/.vite|Vite 开发缓存")
+for f in "$ROOT"/admin-web/*.tsbuildinfo; do
+  [ -f "$f" ] && ITEMS+=("$f|TypeScript 增量编译缓存（vue-tsc -b 产物）")
+done
 
 if [ ${#ITEMS[@]} -eq 0 ]; then
   echo "没有发现可清理的内容，环境已是干净状态。"

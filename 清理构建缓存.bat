@@ -48,6 +48,12 @@ if exist "%~dp0admin-web\node_modules\.vite" (
     echo [3/4] Removing Vite dev cache [.vite]...
     rmdir /s /q "%~dp0admin-web\node_modules\.vite"
 )
+for %%F in ("%~dp0admin-web\*.tsbuildinfo") do (
+    if exist "%%~F" (
+        echo [3/4] Removing TypeScript incremental cache [%%~nxF]...
+        del /f /q "%%~F"
+    )
+)
 echo.
 
 :: [4/4] Clean npm cache
