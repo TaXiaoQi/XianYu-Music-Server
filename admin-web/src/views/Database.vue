@@ -1047,10 +1047,6 @@ onMounted(() => {
 }
 
 /* ===== 数据类别明细弹窗 ===== */
-.fade-enter-active,
-.fade-leave-active { transition: opacity 0.18s ease; }
-.fade-enter-from,
-.fade-leave-to { opacity: 0; }
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -1227,45 +1223,17 @@ onMounted(() => {
   top: 0;
   z-index: 1;
 }
-
-.table-name {
-  font-weight: 600;
-  color: var(--text);
-}
-.table-name.clickable {
-  color: #2563eb;
-  cursor: pointer;
-  transition: color 0.15s;
-}
-.table-name.clickable:hover { color: #1d4ed8; text-decoration: underline; }
 .backup-name {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
   color: var(--text);
 }
-.muted { color: var(--text-muted); }
 .nowrap-time { white-space: nowrap; font-size: 12px; color: var(--text-light); }
-
-.badge {
-  display: inline-flex;
-  padding: 3px 10px;
-  border-radius: 20px;
-  font-size: 11px;
-  font-weight: 600;
-}
-.badge-success { background: rgba(34, 197, 94, 0.14); color: #16a34a; }
-.badge-error { background: rgba(236, 65, 65, 0.12); color: #dc2626; }
 
 .row-actions {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
-}
-
-.table-meta {
-  font-size: 12px;
-  color: var(--text-muted);
-  margin-bottom: 12px;
 }
 
 /* ===== 空状态 / 加载 ===== */
@@ -1549,14 +1517,6 @@ onMounted(() => {
 }
 
 /* ===== 过渡动画 ===== */
-.fade-down-enter-active, .fade-down-leave-active { transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1); }
-.fade-down-enter-from { opacity: 0; transform: translateY(-12px); }
-
-.fade-up-enter-active, .fade-up-leave-active { transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1); }
-.fade-up-enter-from { opacity: 0; transform: translateY(12px); }
-
-.modal-enter-active, .modal-leave-active { transition: opacity 0.3s ease; }
-.modal-enter-from, .modal-leave-to { opacity: 0; }
 .modal-enter-active .modal-dialog { animation: modalIn 0.3s cubic-bezier(0.16, 1, 0.3, 1); }
 @keyframes modalIn {
   from { opacity: 0; transform: scale(0.92) translateY(20px); }

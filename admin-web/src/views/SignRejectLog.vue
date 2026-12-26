@@ -488,18 +488,6 @@ onActivated(() => {
   animation: spin 0.7s linear infinite;
 }
 
-.fade-down-enter-active, .fade-down-leave-active { transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1); }
-.fade-down-enter-from { opacity: 0; transform: translateY(-12px); }
-
-.fade-up-enter-active, .fade-up-leave-active { transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1); }
-.fade-up-enter-from { opacity: 0; transform: translateY(12px); }
-
-.row-enter-active { transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1); }
-.row-enter-from { opacity: 0; transform: translateY(8px); }
-.row-leave-active { transition: all 0.3s ease; }
-.row-leave-to { opacity: 0; }
-.row-move { transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1); }
-
 @media (max-width: 768px) {
   .stats-row { grid-template-columns: 1fr 1fr; gap: 10px; }
   .stat-chip { padding: 14px; }

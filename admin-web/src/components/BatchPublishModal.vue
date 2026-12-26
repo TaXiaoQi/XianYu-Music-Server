@@ -666,9 +666,7 @@ function requestClose() {
 .bpm-save { background: #e5484d; color: #fff; }
 .bpm-save:disabled { opacity: 0.55; cursor: not-allowed; }
 .bpm-cancel:disabled { opacity: 0.55; cursor: not-allowed; }
-.bpm-fade-enter-active, .bpm-fade-leave-active { transition: opacity 0.18s ease; }
 .bpm-fade-enter-active .bpm-dialog, .bpm-fade-leave-active .bpm-dialog { transition: transform 0.18s ease; }
-.bpm-fade-enter-from, .bpm-fade-leave-to { opacity: 0; }
 .bpm-fade-enter-from .bpm-dialog, .bpm-fade-leave-to .bpm-dialog { transform: translateY(12px) scale(0.98); }
 @media (max-width: 640px) {
   .bpm-backdrop { padding: 12px; align-items: flex-end; }

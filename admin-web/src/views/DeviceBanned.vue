@@ -688,10 +688,6 @@ onActivated(() => {
 
 .toolbar-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .toolbar-actions-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-
-.batch-swap-enter-active, .batch-swap-leave-active { transition: all 0.28s cubic-bezier(0.16, 1, 0.3, 1); }
-.batch-swap-enter-from { opacity: 0; transform: translateY(-6px) scale(0.97); }
-.batch-swap-leave-to { opacity: 0; transform: translateY(4px) scale(0.97); }
 .batch-mode-bar {
   display: flex;
   align-items: center;
@@ -723,53 +719,6 @@ onActivated(() => {
 .col-check { width: 40px; text-align: center; }
 .col-check .checkbox-badge { margin-right: 0; }
 .row-selected { background: var(--accent-soft, rgba(0,0,0,0.03)); }
-
-.ban-panel {
-  background: linear-gradient(135deg, var(--control-bg) 0%, rgba(236, 65, 65, 0.10) 100%);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 14px 16px;
-  margin-bottom: 16px;
-}
-.ban-form { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-.ban-input {
-  height: 38px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 0 12px;
-  font-size: 13px;
-  min-width: 180px;
-  outline: none;
-  background: var(--card-solid);
-  transition: border-color 0.2s;
-}
-.ban-input:focus { border-color: #dc2626; }
-.btn-ban {
-  height: 38px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 18px;
-  border-radius: 10px;
-  border: none;
-  background: #dc2626;
-  color: #fff;
-  font-size: 13px;
-  font-weight: 700;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: all 0.2s;
-}
-.btn-ban:hover:not(:disabled) { background: #b91c1c; }
-.btn-ban:disabled { opacity: 0.55; cursor: not-allowed; }
-.btn-spinner {
-  width: 14px;
-  height: 14px;
-  border: 2px solid rgba(255, 255, 255, 0.3);
-  border-top-color: #fff;
-  border-radius: 50%;
-  animation: spin 0.7s linear infinite;
-}
 
 .stats-row {
   display: grid;
@@ -833,10 +782,6 @@ tbody tr:hover td { background: #fafbfc; }
 .col-device-cell { min-width: 200px; max-width: 240px; }
 .device-cell { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .device-model-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.device-platform-icon {
-  flex-shrink: 0;
-  color: var(--text-light);
-}
 .platform-tabs {
   display: inline-flex;
   gap: 4px;
@@ -895,9 +840,6 @@ tbody tr:hover td { background: #fafbfc; }
   font-weight: 600;
   line-height: 1.6;
 }
-.platform-desktop { background: rgba(59, 130, 246, 0.12); color: #3b82f6; }
-.platform-mobile { background: rgba(139, 92, 246, 0.12); color: #8b5cf6; }
-.platform-watch { background: rgba(20, 184, 166, 0.12); color: #14b8a6; }
 .device-id {
   font-family: monospace;
   font-size: 11px;
@@ -926,12 +868,8 @@ tbody tr:hover td { background: #fafbfc; }
 .btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
 .btn-primary { background: var(--accent); color: #fff; border-color: var(--accent); }
 .btn-primary:hover:not(:disabled) { background: #000; border-color: #000; color: #fff; }
-.btn-dark { background: var(--accent); color: #fff; border-color: var(--accent); }
-.btn-dark:hover:not(:disabled) { background: #000; border-color: #000; }
 .btn-danger { background: rgba(236, 65, 65, 0.12); color: #dc2626; border-color: rgba(236, 65, 65, 0.25); }
 .btn-danger:hover:not(:disabled) { background: #dc2626; color: #fff; border-color: #dc2626; }
-.btn-success { background: #f0fdf4; color: #16a34a; border-color: #bbf7d0; }
-.btn-success:hover:not(:disabled) { background: #16a34a; color: #fff; border-color: #16a34a; }
 .btn-sm { padding: 5px 12px; font-size: 12px; border-radius: 6px; }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
@@ -1044,9 +982,6 @@ tbody tr:hover td { background: #fafbfc; }
 .plugins-meta {
   display: flex; gap: 16px; margin-bottom: 16px; font-size: 13px; color: #666; flex-wrap: wrap;
 }
-
-.modal-enter-active, .modal-leave-active { transition: opacity 0.3s ease; }
-.modal-enter-from, .modal-leave-to { opacity: 0; }
 .modal-enter-active .modal, .modal-leave-active .modal {
   transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -1054,16 +989,9 @@ tbody tr:hover td { background: #fafbfc; }
   transform: scale(0.92) translateY(20px);
 }
 
-.fade-up-enter-active, .fade-up-leave-active { transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1); }
-.fade-up-enter-from, .fade-up-leave-to { opacity: 0; transform: translateY(8px); }
-.fade-down-enter-active { transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1); }
-.fade-down-enter-from { opacity: 0; transform: translateY(-12px); }
-
 @media (max-width: 768px) {
   .stats-row { grid-template-columns: 1fr; gap: 8px; }
   .toolbar-row { flex-direction: column; }
   .search-box { width: 100%; }
-  .ban-form { width: 100%; }
-  .ban-input { flex: 1; min-width: 0; }
 }
 </style>

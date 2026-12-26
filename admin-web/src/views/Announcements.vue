@@ -621,9 +621,6 @@ onMounted(() => {
   font-weight: 600;
   letter-spacing: 0.02em;
 }
-.badge-info { background: #eff6ff; color: #3b82f6; }
-.badge-warning { background: rgba(245, 158, 11, 0.14); color: #f59e0b; }
-.badge-update { background: #ecfdf5; color: #10b981; }
 .badge-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .plat-badge {
   display: inline-block;
@@ -634,9 +631,6 @@ onMounted(() => {
   letter-spacing: 0.02em;
   white-space: nowrap;
 }
-.plat-desktop { background: #f3f4f6; color: #374151; }
-.plat-mobile { background: #eef2ff; color: #4f46e5; }
-.plat-watch { background: #e7f5ea; color: #15803d; }
 
 .toggle-switch {
   position: relative;
@@ -933,18 +927,6 @@ onMounted(() => {
 }
 
 /* ===== Transition 动画 ===== */
-.fade-down-enter-active { transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1); }
-.fade-down-enter-from { opacity: 0; transform: translateY(-12px); }
-
-.fade-up-enter-active { transition: all 0.5s cubic-bezier(0.16, 1, 0.3, 1); }
-.fade-up-enter-from { opacity: 0; transform: translateY(16px); }
-
-.modal-enter-active { transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1); }
-.modal-leave-active { transition: all 0.2s ease; }
-.modal-enter-from,
-.modal-leave-to {
-  opacity: 0;
-}
 .modal-enter-from .modal-dialog,
 .modal-leave-to .modal-dialog {
   transform: scale(0.92) translateY(20px);
@@ -953,11 +935,6 @@ onMounted(() => {
 .modal-leave-active .modal-dialog {
   transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
 }
-
-.card-enter-active { transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1); }
-.card-leave-active { transition: all 0.3s ease; }
-.card-enter-from { opacity: 0; transform: translateY(20px); }
-.card-leave-to { opacity: 0; transform: scale(0.9); }
 
 /* ===== 响应式 ===== */
 @media (max-width: 768px) {

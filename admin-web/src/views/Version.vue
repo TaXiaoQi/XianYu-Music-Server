@@ -865,10 +865,6 @@ onMounted(() => {
   border-radius: 50%;
   flex-shrink: 0;
 }
-.dot-desktop { background: #3b82f6; }
-.dot-mobile { background: #10b981; }
-.dot-watch { background: #8b5cf6; }
-.dot-app { background: #10b981; }
 
 .platform-tabs {
   display: inline-flex;
@@ -907,23 +903,6 @@ onMounted(() => {
   color: var(--text-muted);
   font-size: 14px;
 }
-.state-error { color: #ef4444; }
-.state-empty { padding: 80px 20px; }
-.empty-icon {
-  color: #d1d5db;
-  margin-bottom: 4px;
-}
-.empty-title {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--text-light);
-  margin: 0;
-}
-.empty-sub {
-  font-size: 13px;
-  color: var(--text-muted);
-  margin: 0;
-}
 .spinner {
   width: 28px; height: 28px;
   border: 3px solid var(--border);
@@ -947,20 +926,6 @@ onMounted(() => {
 }
 
 /* ===== 桌面端卡片 ===== */
-.desktop-card {
-  display: flex;
-  background: var(--card-solid);
-  border-radius: 14px;
-  border: 1px solid var(--border);
-  overflow: hidden;
-  transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.3s ease, border-color 0.2s;
-  max-width: 480px;
-}
-.desktop-card:hover {
-  transform: translateY(-4px);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.08);
-  border-color: transparent;
-}
 .desktop-card.disabled { opacity: 0.6; }
 .desktop-card.disabled:hover { opacity: 0.85; }
 
@@ -997,15 +962,6 @@ onMounted(() => {
   width: 4px;
   flex-shrink: 0;
 }
-.bar-desktop { background: #3b82f6; }
-.bar-mobile { background: #10b981; }
-.bar-watch { background: #8b5cf6; }
-.bar-normal { background: #10b981; }
-.bar-update { background: #3b82f6; }
-.bar-force { background: #f59e0b; }
-.bar-disabled { background: #9ca3af; }
-.bar-crash { background: #ef4444; }
-.bar-group { background: #8b5cf6; }
 
 .card-body {
   flex: 1;
@@ -1029,29 +985,10 @@ onMounted(() => {
   font-weight: 600;
   letter-spacing: 0.02em;
 }
-.badge-desktop { background: rgba(59, 130, 246, 0.12); color: #3b82f6; }
-.badge-mobile { background: rgba(16, 185, 129, 0.12); color: #10b981; }
-.badge-watch { background: rgba(139, 92, 246, 0.12); color: #8b5cf6; }
-.badge-windows { background: rgba(0, 122, 204, 0.14); color: #0078d4; }
-.badge-linux { background: rgba(249, 115, 22, 0.14); color: #f97316; }
-.badge-macos { background: rgba(148, 163, 184, 0.16); color: #64748b; }
-.badge-android { background: rgba(26, 188, 156, 0.14); color: #1abc9c; }
-.badge-harmonyos { background: rgba(59, 130, 246, 0.12); color: #2563eb; }
-.badge-ios { background: rgba(99, 102, 241, 0.13); color: #6366f1; }
-.badge-wearos { background: rgba(139, 92, 246, 0.12); color: #8b5cf6; }
-.badge-ohos { background: rgba(59, 130, 246, 0.12); color: #2563eb; }
-.badge-watchos { background: rgba(99, 102, 241, 0.13); color: #6366f1; }
 .badge-arch { background: var(--track); color: var(--text-muted); }
 .badge-beta { background: rgba(245, 158, 11, 0.14); color: #d97706; }
-.badge-store { background: rgba(0, 122, 204, 0.14); color: #0078d4; }
 .channel-card-locked { opacity: 0.55; cursor: not-allowed; }
 .card-badges { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.badge-normal { background: rgba(34, 197, 94, 0.14); color: #10b981; }
-.badge-update { background: rgba(59, 130, 246, 0.12); color: #3b82f6; }
-.badge-force { background: rgba(245, 158, 11, 0.14); color: #f59e0b; }
-.badge-disabled { background: var(--track); color: var(--text-muted); }
-.badge-crash { background: rgba(236, 65, 65, 0.12); color: #ef4444; }
-.badge-group { background: rgba(139, 92, 246, 0.12); color: #8b5cf6; }
 
 .toggle-switch {
   position: relative;
@@ -1090,15 +1027,6 @@ onMounted(() => {
   margin: 0;
   color: var(--text);
   line-height: 1.4;
-}
-.ver-code {
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--accent);
-  background: var(--accent-soft);
-  padding: 2px 8px;
-  border-radius: 999px;
-  margin-left: 4px;
 }
 .card-content {
   font-size: 13px;
@@ -1171,21 +1099,6 @@ onMounted(() => {
 }
 
 /* ===== 分页 ===== */
-.pagination {
-  display: flex;
-  justify-content: center;
-  gap: 6px;
-  margin-top: 16px;
-}
-.pagination button {
-  padding: 6px 12px;
-  border: 1px solid var(--border);
-  background: var(--card-solid);
-  border-radius: 4px;
-  cursor: pointer;
-  font-size: 12px;
-  transition: all 0.15s;
-}
 .pagination button:hover:not(.active):not(:disabled) {
   border-color: var(--accent);
   color: var(--accent);
@@ -1195,7 +1108,6 @@ onMounted(() => {
   color: var(--white);
   border-color: var(--accent);
 }
-.pagination button:disabled { opacity: 0.4; cursor: not-allowed; }
 
 /* ===== 弹窗 ===== */
 .modal-backdrop {
@@ -1734,16 +1646,6 @@ onMounted(() => {
 }
 
 /* ===== Transition 动画 ===== */
-.fade-down-enter-active { transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1); }
-.fade-down-enter-from { opacity: 0; transform: translateY(-12px); }
-
-.fade-up-enter-active { transition: all 0.5s cubic-bezier(0.16, 1, 0.3, 1); }
-.fade-up-enter-from { opacity: 0; transform: translateY(16px); }
-
-.modal-enter-active { transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1); }
-.modal-leave-active { transition: all 0.2s ease; }
-.modal-enter-from,
-.modal-leave-to { opacity: 0; }
 .modal-enter-from .modal-dialog,
 .modal-leave-to .modal-dialog {
   transform: scale(0.92) translateY(20px);
@@ -1752,11 +1654,6 @@ onMounted(() => {
 .modal-leave-active .modal-dialog {
   transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
 }
-
-.card-enter-active { transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1); }
-.card-leave-active { transition: all 0.3s ease; }
-.card-enter-from { opacity: 0; transform: translateY(20px); }
-.card-leave-to { opacity: 0; transform: scale(0.9); }
 
 /* ===== 响应式 ===== */
 @media (max-width: 768px) {

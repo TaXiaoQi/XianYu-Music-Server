@@ -942,7 +942,6 @@ onMounted(() => {
   padding: 18px;
   margin-bottom: 20px;
 }
-.section-sec { padding: 20px; }
 .section-head {
   display: flex;
   justify-content: space-between;
@@ -962,7 +961,6 @@ onMounted(() => {
   flex-shrink: 0;
 }
 .section-icon-admin { background: #eff6ff; color: #3b82f6; }
-.section-icon-sec { background: rgba(245, 158, 11, 0.14); color: #f59e0b; }
 .section-name { font-size: 15px; font-weight: 700; margin: 0; color: var(--text); }
 .section-desc { font-size: 12px; color: var(--text-muted); margin: 2px 0 0; }
 
@@ -1200,36 +1198,6 @@ onMounted(() => {
 .act-delete:hover { background: #fee2e2; }
 
 /* ===== 账户安全卡片 ===== */
-.card-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 14px;
-  align-items: start;
-}
-.card {
-  background: var(--card-solid);
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  padding: 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-  transition: box-shadow 0.3s cubic-bezier(0.16, 1, 0.3, 1), transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
-}
-.card:hover { box-shadow: 0 8px 24px rgba(0, 0, 0, 0.06); transform: translateY(-2px); }
-.card-head { display: flex; align-items: center; gap: 12px; }
-.card-icon {
-  width: 40px; height: 40px;
-  border-radius: 10px;
-  display: flex; align-items: center; justify-content: center;
-  flex-shrink: 0;
-}
-.icon-user { background: #eff6ff; color: #3b82f6; }
-.icon-lock { background: rgba(245, 158, 11, 0.14); color: #f59e0b; }
-.card-head-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.card-title { font-size: 16px; font-weight: 700; margin: 0; color: var(--text); }
-.card-desc { font-size: 12px; color: var(--text-muted); margin: 0; line-height: 1.5; }
-.card-body { display: flex; flex-direction: column; }
 
 .field { margin-bottom: 16px; }
 .field:last-child { margin-bottom: 0; }
@@ -1256,34 +1224,6 @@ onMounted(() => {
 }
 .field input::placeholder { color: var(--text-light); }
 .field input:focus { border-color: var(--accent); }
-
-.select-wrap { position: relative; }
-.admin-select {
-  width: 100%;
-  appearance: none;
-  -webkit-appearance: none;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 10px 38px 10px 14px;
-  font-size: 14px;
-  font-family: inherit;
-  color: var(--text);
-  background: var(--card-solid);
-  outline: none;
-  cursor: pointer;
-  transition: border-color 0.2s;
-  box-sizing: border-box;
-}
-.admin-select:focus { border-color: var(--accent); }
-.admin-select:disabled { opacity: 0.6; cursor: not-allowed; }
-.select-wrap svg {
-  position: absolute;
-  right: 12px;
-  top: 50%;
-  transform: translateY(-50%);
-  color: var(--text-light);
-  pointer-events: none;
-}
 .field-hint { font-size: 11px; color: var(--text-muted); margin: 6px 0 0; line-height: 1.5; }
 .opt-label { font-size: 11px; font-weight: 500; color: var(--text-light); }
 .hint { display: block; font-size: 11px; margin-top: 6px; font-weight: 500; }
@@ -1450,18 +1390,6 @@ onMounted(() => {
 @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 
 /* ===== 过渡动画 ===== */
-.fade-down-enter-active, .fade-down-leave-active { transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1); }
-.fade-down-enter-from { opacity: 0; transform: translateY(-12px); }
-.fade-up-enter-active, .fade-up-leave-active { transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1); }
-.fade-up-enter-from { opacity: 0; transform: translateY(12px); }
-.card-delay.fade-up-enter-active { transition-delay: 0.1s; }
-.admin-card-enter-active { transition: all 0.5s cubic-bezier(0.16, 1, 0.3, 1); }
-.admin-card-enter-from { opacity: 0; transform: translateY(16px); }
-.admin-card-leave-active { transition: all 0.3s ease; }
-.admin-card-leave-to { opacity: 0; transform: scale(0.95); }
-.admin-card-move { transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1); }
-.modal-enter-active, .modal-leave-active { transition: opacity 0.3s ease; }
-.modal-enter-from, .modal-leave-to { opacity: 0; }
 .modal-enter-active .modal-dialog { animation: modalIn 0.3s cubic-bezier(0.16, 1, 0.3, 1); }
 @keyframes modalIn {
   from { opacity: 0; transform: scale(0.92) translateY(20px); }
@@ -1477,7 +1405,6 @@ onMounted(() => {
   .admin-grid { grid-template-columns: 1fr; }
   .card-foot { flex-direction: column; align-items: stretch; }
   .foot-actions { justify-content: flex-end; }
-  .card-grid { grid-template-columns: 1fr; }
   .section-head { flex-direction: column; align-items: flex-start; }
 }
 </style>

@@ -767,8 +767,6 @@ function stopPolling() { if (pollTimer) { clearInterval(pollTimer); pollTimer = 
   border-radius: 10px;
   white-space: nowrap;
 }
-.pf-desktop { background: rgba(59, 130, 246, 0.12); color: #3b82f6; }
-.pf-mobile { background: rgba(16, 185, 129, 0.12); color: #10b981; }
 .th-title {
   font-size: 14px;
   font-weight: 700;
@@ -839,8 +837,6 @@ function stopPolling() { if (pollTimer) { clearInterval(pollTimer); pollTimer = 
 .act-detail:hover { background: rgba(59, 130, 246, 0.18); }
 .act-approve { background: #ecfdf5; color: #10b981; }
 .act-approve:hover { background: #d1fae5; }
-.act-reject { background: rgba(236, 65, 65, 0.12); color: #ef4444; }
-.act-reject:hover { background: #fee2e2; }
 .act-disable { background: rgba(245, 158, 11, 0.14); color: #f59e0b; }
 .act-disable:hover { background: #fef3c7; }
 .act-delete { background: #f5f5f5; color: #888; }
@@ -1002,22 +998,10 @@ function stopPolling() { if (pollTimer) { clearInterval(pollTimer); pollTimer = 
 .btn-cancel:hover { background: #f5f5f5; }
 
 /* ===== Transition 动画 ===== */
-.fade-down-enter-active { transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1); }
-.fade-down-enter-from { opacity: 0; transform: translateY(-12px); }
-.fade-up-enter-active { transition: all 0.5s cubic-bezier(0.16, 1, 0.3, 1); }
-.fade-up-enter-from { opacity: 0; transform: translateY(16px); }
-
-.modal-enter-active, .modal-leave-active { transition: opacity 0.3s; }
 .modal-enter-active .modal-dialog, .modal-leave-active .modal-dialog {
   transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
 }
-.modal-enter-from, .modal-leave-to { opacity: 0; }
 .modal-enter-from .modal-dialog, .modal-leave-to .modal-dialog { transform: scale(0.92) translateY(20px); }
-
-.card-enter-active { transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1); }
-.card-leave-active { transition: all 0.3s ease; }
-.card-enter-from { opacity: 0; transform: translateY(20px); }
-.card-leave-to { opacity: 0; transform: scale(0.9); }
 
 @media (max-width: 768px) {
   .page-header { flex-direction: column; }

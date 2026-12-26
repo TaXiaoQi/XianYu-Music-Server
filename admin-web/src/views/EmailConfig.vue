@@ -539,11 +539,6 @@ onMounted(loadConfig)
   font-weight: 700;
   color: var(--text-light);
 }
-.provider-toggle {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 16px;
-}
 .field-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -772,11 +767,6 @@ onMounted(loadConfig)
 }
 
 /* ===== 过渡动画 ===== */
-.fade-down-enter-active, .fade-down-leave-active { transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1); }
-.fade-down-enter-from { opacity: 0; transform: translateY(-12px); }
-
-.fade-up-enter-active, .fade-up-leave-active { transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1); }
-.fade-up-enter-from { opacity: 0; transform: translateY(12px); }
 
 .smtp-account-card { animation: cardIn 0.4s cubic-bezier(0.16, 1, 0.3, 1) both; }
 @keyframes cardIn {

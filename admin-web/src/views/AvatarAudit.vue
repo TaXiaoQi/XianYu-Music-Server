@@ -414,53 +414,16 @@ onUnmounted(() => {
 .stat-label { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
 
 /* ===== 标签页 ===== */
-.audit-tabs {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 20px;
-  flex-wrap: wrap;
-}
-.audit-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 18px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--card-solid);
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-muted);
-  cursor: pointer;
-  white-space: nowrap;
-  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
-}
-.audit-tab:hover { border-color: var(--accent); color: var(--accent); }
 .audit-tab.active {
   background: var(--accent);
   border-color: var(--accent);
   color: #fff;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
 }
-.tab-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: #d1d5db;
-  transition: background 0.2s;
-}
 .tab-dot.pending { background: #f59e0b; }
 .tab-dot.approved { background: #16a34a; }
 .tab-dot.rejected { background: #dc2626; }
 .audit-tab.active .tab-dot { background: rgba(255, 255, 255, 0.9); }
-.tab-count {
-  font-size: 11px;
-  font-weight: 700;
-  padding: 1px 8px;
-  border-radius: 10px;
-  background: #f3f4f6;
-  color: var(--text-muted);
-}
 .tab-count.pending { background: rgba(245, 158, 11, 0.14); color: #f59e0b; }
 .tab-count.approved { background: #f0fdf4; color: #16a34a; }
 .tab-count.rejected { background: rgba(236, 65, 65, 0.12); color: #dc2626; }
@@ -655,19 +618,6 @@ onUnmounted(() => {
 }
 
 /* ===== 过渡动画 ===== */
-.fade-down-enter-active, .fade-down-leave-active { transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1); }
-.fade-down-enter-from { opacity: 0; transform: translateY(-12px); }
-.fade-down-leave-to { opacity: 0; transform: translateY(-8px); }
-
-.fade-up-enter-active, .fade-up-leave-active { transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1); }
-.fade-up-enter-from { opacity: 0; transform: translateY(12px); }
-.fade-up-leave-to { opacity: 0; transform: translateY(8px); }
-
-.audit-card-enter-active { transition: all 0.5s cubic-bezier(0.16, 1, 0.3, 1); }
-.audit-card-enter-from { opacity: 0; transform: translateY(14px) scale(0.98); }
-.audit-card-leave-active { transition: all 0.3s ease; }
-.audit-card-leave-to { opacity: 0; transform: scale(0.92); }
-.audit-card-move { transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1); }
 
 /* ===== 响应式 ===== */
 @media (max-width: 768px) {
