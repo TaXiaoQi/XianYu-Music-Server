@@ -178,6 +178,17 @@ impl Config {
             Config::from_env()
         };
         cfg.listen_addr = env::var("LISTEN_ADDR").unwrap_or(cfg.listen_addr);
+        // 敏感密钥允许环境变量覆盖 config.json（与 CAPTCHA_SECRET 等保持一致），
+        // 便于生产通过 Secret Manager / systemd EnvironmentFile 注入而不改磁盘配置文件。
+        if let Ok(v) = env::var("API_SECRET") {
+            if !v.trim().is_empty() { cfg.api_secret = v; }
+        }
+        if let Ok(v) = env::var("JWT_SECRET") {
+            if !v.trim().is_empty() { cfg.jwt_secret = v; }
+        }
+        if let Ok(v) = env::var("ADMIN_PASSWORD") {
+            if !v.trim().is_empty() { cfg.admin_password = v; }
+        }
         cfg.api_secret_previous = match env::var("API_SECRET_PREVIOUS") {
             Ok(v) => {
                 let v = v.trim().to_string();
@@ -238,14 +249,7 @@ impl Config {
                 return Err(format!("配置项 {name} 为空：请在 config.json 或环境变量（JWT_SECRET / API_SECRET）中设置强随机密钥"));
             }
             if value == KNOWN_DEFAULT_SECRET {
-                if name == "jwt_secret" {
-                    return Err(format!("配置项 jwt_secret 仍为代码内置默认值：该值随源码公开，任何人可伪造管理员令牌接管后台。请改为强随机值后重启（如 openssl rand -hex 32 生成）"));
-                }
-                tracing::warn!(
-                    "安全警告：api_secret 仍为代码内置默认值（随源码公开，客户端签名可被伪造）。\
-                     请在客户端完成密钥迁移后尽快更换（更换后需同步更新所有客户端配置）"
-                );
-                continue;
+                return Err(format!("配置项 {name} 仍为已公开的旧默认密钥（已随公开源码泄露，任何人可伪造请求签名/令牌）：必须更换为全新的强随机值（如 openssl rand -hex 32 生成）后重启"));
             }
             if value.len() < 32 {
                 return Err(format!("配置项 {name} 长度不足 32 位：请使用强随机密钥（如 openssl rand -hex 32 生成）"));
@@ -288,10 +292,13 @@ impl Config {
                  客户端全量更新后请删除 api_secret_previous 以彻底作废旧密钥"
             );
         }
-        if self.admin_username == "admin" && self.admin_password == "adminadmin" {
-            tracing::warn!(
-                "安全警告：后台账号仍为默认凭证 admin/adminadmin（随源码公开，任何人可登录后台）。\
-                 请立即在后台修改密码，或在 config.json / 环境变量中设置 ADMIN_USERNAME / ADMIN_PASSWORD"
+        if self.admin_password.trim().is_empty()
+            || (self.admin_username == "admin" && self.admin_password == "adminadmin")
+        {
+            return Err(
+                "后台管理员密码为空或仍为默认弱口令 admin/adminadmin：请在 config.json 或环境变量 \
+                 ADMIN_PASSWORD 中设置强随机密码后重启"
+                    .to_string(),
             );
         }
         if self.fallback.signer.enabled {
@@ -325,7 +332,7 @@ impl Config {
             db_user: env::var("DB_USER").unwrap_or_else(|_| "chexian".into()),
             db_pass: env::var("DB_PASS").unwrap_or_default(),
             db_charset: env::var("DB_CHARSET").unwrap_or_else(|_| "utf8mb4".into()),
-            api_secret: env::var("API_SECRET").unwrap_or_else(|_| "bf027fedb4d1b4f969c10495f12f17042bf0de02de128200".into()),
+            api_secret: env::var("API_SECRET").unwrap_or_default(),
             api_secret_previous: env::var("API_SECRET_PREVIOUS")
                 .ok()
                 .map(|s| s.trim().to_string())
@@ -336,9 +343,9 @@ impl Config {
             api_timestamp_tolerance: env::var("API_TIMESTAMP_TOLERANCE").ok().and_then(|s| s.parse().ok()).unwrap_or(900),
             admin_username: env::var("ADMIN_USERNAME").unwrap_or_else(|_| "admin".into()),
             admin_base_url: env::var("ADMIN_BASE_URL").unwrap_or_default(),
-            admin_password: env::var("ADMIN_PASSWORD").unwrap_or_else(|_| "adminadmin".into()),
+            admin_password: env::var("ADMIN_PASSWORD").unwrap_or_default(),
             listen_addr: env::var("LISTEN_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".into()),
-            jwt_secret: env::var("JWT_SECRET").unwrap_or_else(|_| "bf027fedb4d1b4f969c10495f12f17042bf0de02de128200".into()),
+            jwt_secret: env::var("JWT_SECRET").unwrap_or_default(),
             email_api_primary: env::var("EMAIL_API_PRIMARY").unwrap_or_default(),
             email_api_backup: env::var("EMAIL_API_BACKUP").unwrap_or_default(),
             email_sender: env::var("EMAIL_SENDER").unwrap_or_else(|_| "no-reply@example.com".into()),
@@ -396,6 +403,30 @@ mod tests {
             vec![CLIENT_CHANNEL_OFFICIAL.to_string(), CLIENT_CHANNEL_COMMUNITY.to_string()]
         );
         assert!(parse_client_channels(" , ").is_empty());
+    }
+
+    #[test]
+    fn security_validation_rejects_public_default_and_weak_admin() {
+        let mut cfg = Config::from_env();
+        cfg.local_debug_no_db = false;
+        cfg.allowed_client_channels = default_allowed_client_channels();
+        cfg.fallback.signer.enabled = false;
+        cfg.api_secret = "a".repeat(64);
+        cfg.jwt_secret = "b".repeat(64);
+        cfg.admin_username = "admin".into();
+        cfg.admin_password = "c".repeat(32);
+        assert!(cfg.validate_security().is_ok(), "baseline config should pass");
+
+        cfg.api_secret = KNOWN_DEFAULT_SECRET.to_string();
+        assert!(cfg.validate_security().is_err(), "public leaked api_secret must be rejected");
+        cfg.api_secret = "a".repeat(64);
+
+        cfg.jwt_secret = KNOWN_DEFAULT_SECRET.to_string();
+        assert!(cfg.validate_security().is_err(), "public default jwt_secret must be rejected");
+        cfg.jwt_secret = "b".repeat(64);
+
+        cfg.admin_password = "adminadmin".into();
+        assert!(cfg.validate_security().is_err(), "default admin password must be rejected");
     }
 
     #[test]
