@@ -104,11 +104,12 @@ chmod +x "$DEPLOY_SERVER/server"
 # 复制前端构建产物
 cp -rf admin-web/dist/* "$DEPLOY_ADMIN/"
 
-# 复制配置文件
-if [ -f "server/config.json" ]; then
-    cp -f "server/config.json" "$DEPLOY_SERVER/config.json"
-else
-    cat > "$DEPLOY_SERVER/config.json" << 'JSONEOF'
+# 生成全新随机配置（不打包构建者本地 server/config.json，避免把个人数据库密码与密钥随包分发）
+gen_hex() { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; }
+GEN_API_SECRET="$(gen_hex 32)"
+GEN_JWT_SECRET="$(gen_hex 32)"
+GEN_ADMIN_PASSWORD="$(gen_hex 12)"
+cat > "$DEPLOY_SERVER/config.json" <<JSONEOF
 {
   "db_host": "127.0.0.1",
   "db_port": 3306,
@@ -116,12 +117,12 @@ else
   "db_user": "chexian",
   "db_pass": "",
   "db_charset": "utf8mb4",
-  "api_secret": "REDACTED_LEGACY_00000000000000000000000000000000",
+  "api_secret": "${GEN_API_SECRET}",
   "api_timestamp_tolerance": 300,
   "admin_username": "admin",
-  "admin_password": "adminadmin",
+  "admin_password": "${GEN_ADMIN_PASSWORD}",
   "listen_addr": "0.0.0.0:8081",
-  "jwt_secret": "",
+  "jwt_secret": "${GEN_JWT_SECRET}",
   "email_api_primary": "",
   "email_api_backup": "",
   "email_sender": "no-reply@example.com",
@@ -133,7 +134,7 @@ else
   "local_debug_no_db": false
 }
 JSONEOF
-fi
+chmod 600 "$DEPLOY_SERVER/config.json"
 
 # 复制一键启动脚本
 cp -f "一键启动服务端.sh" "$DEPLOY_DIR/一键启动服务端.sh"
@@ -159,9 +160,10 @@ echo "    └── 一键启动服务端.sh      (启动脚本)"
 echo ""
 echo "  部署方式:"
 echo "  1. 把整个 deploy 文件夹上传到服务器"
-echo "  2. 编辑 server/config.json 配置数据库等"
+echo "  2. 编辑 server/config.json 填写数据库密码 db_pass（密钥与后台口令已随机生成）"
 echo "  3. 运行 ./一键启动服务端.sh 启动"
 echo "  4. 打开 http://服务器IP:8081/login 登录后台"
+echo "  初始后台管理员密码: ${GEN_ADMIN_PASSWORD}  （同时记录在 deploy/server/config.json）"
 echo ""
 echo "  提示:"
 echo "  - 没有数据库也能启动，自动进入本地缓存模式"

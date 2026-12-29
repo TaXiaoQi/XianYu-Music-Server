@@ -21,7 +21,12 @@ err()   { echo -e "${RED}[ERROR]${NC} $1"; }
 INSTALL_DIR="$HOME/xianyu"
 DB_NAME="chexian"
 DB_USER="chexian"
-DB_PASS="7Fp7YxLpCXC5k2iH"
+# 每次安装独立生成强随机密码与密钥（不沿用任何历史硬编码值，避免拒绝启动或密钥泄露）
+gen_hex() { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; }
+DB_PASS="$(gen_hex 16)"
+API_SECRET="$(gen_hex 32)"
+JWT_SECRET="$(gen_hex 32)"
+ADMIN_PASSWORD="$(gen_hex 12)"
 
 echo ""
 echo "============================================"
@@ -73,18 +78,19 @@ cat > "${INSTALL_DIR}/config.json" <<EOF
   "db_user": "${DB_USER}",
   "db_pass": "${DB_PASS}",
   "db_charset": "utf8mb4",
-  "api_secret": "REDACTED_LEGACY_00000000000000000000000000000000",
+  "api_secret": "${API_SECRET}",
   "api_timestamp_tolerance": 300,
   "admin_username": "admin",
-  "admin_password": "adminadmin",
+  "admin_password": "${ADMIN_PASSWORD}",
   "listen_addr": "0.0.0.0:8081",
-  "jwt_secret": "$(tr -dc 'a-f0-9' < /dev/urandom | head -c 64)",
-  "email_api_primary": "http://a.bzxhkj.com/a",
-  "email_api_backup": "http://a.bzxhkj.com/b",
-  "email_sender": "admin@bzxhkj.com",
-  "email_password": "1183265081aA"
+  "jwt_secret": "${JWT_SECRET}",
+  "email_api_primary": "",
+  "email_api_backup": "",
+  "email_sender": "no-reply@example.com",
+  "email_password": ""
 }
 EOF
+chmod 600 "${INSTALL_DIR}/config.json"
 
 ok "配置文件生成完成"
 
@@ -170,6 +176,6 @@ echo "    3. 启动隧道后通过公网域名访问"
 echo ""
 echo "  后台登录:"
 echo "    用户名: admin"
-echo "    密码:   adminadmin"
+echo "    密码:   ${ADMIN_PASSWORD}  （已随机生成并写入 config.json，请妥善保存）"
 echo ""
 echo "============================================"

@@ -110,30 +110,8 @@ pause
 exit /b 0
 
 :WRITE_CONFIG
-> "%DEPLOY_SERVER%\config.json" echo {
->> "%DEPLOY_SERVER%\config.json" echo   "db_host": "127.0.0.1",
->> "%DEPLOY_SERVER%\config.json" echo   "db_port": 3306,
->> "%DEPLOY_SERVER%\config.json" echo   "db_name": "chexian",
->> "%DEPLOY_SERVER%\config.json" echo   "db_user": "chexian",
->> "%DEPLOY_SERVER%\config.json" echo   "db_pass": "",
->> "%DEPLOY_SERVER%\config.json" echo   "db_charset": "utf8mb4",
->> "%DEPLOY_SERVER%\config.json" echo   "api_secret": "replace_with_random_api_secret",
->> "%DEPLOY_SERVER%\config.json" echo   "api_timestamp_tolerance": 300,
->> "%DEPLOY_SERVER%\config.json" echo   "admin_username": "admin",
->> "%DEPLOY_SERVER%\config.json" echo   "admin_password": "adminadmin",
->> "%DEPLOY_SERVER%\config.json" echo   "listen_addr": "0.0.0.0:8081",
->> "%DEPLOY_SERVER%\config.json" echo   "jwt_secret": "replace_with_random_jwt_secret",
->> "%DEPLOY_SERVER%\config.json" echo   "email_api_primary": "",
->> "%DEPLOY_SERVER%\config.json" echo   "email_api_backup": "",
->> "%DEPLOY_SERVER%\config.json" echo   "email_sender": "no-reply@example.com",
->> "%DEPLOY_SERVER%\config.json" echo   "email_password": "",
->> "%DEPLOY_SERVER%\config.json" echo   "turnstile_secret": "",
->> "%DEPLOY_SERVER%\config.json" echo   "hcaptcha_secret": "",
->> "%DEPLOY_SERVER%\config.json" echo   "captcha_secret": "",
->> "%DEPLOY_SERVER%\config.json" echo   "public_base_url": "",
->> "%DEPLOY_SERVER%\config.json" echo   "static_dir": "../admin-web/dist",
->> "%DEPLOY_SERVER%\config.json" echo   "local_debug_no_db": false
->> "%DEPLOY_SERVER%\config.json" echo }
+rem Generate independent CSPRNG secrets (never ship default passwords or leaked keys)
+for /f "tokens=1,* delims==" %%a in ('powershell -NoProfile -Command "$rng=[Security.Cryptography.RandomNumberGenerator]::Create(); function NewHex($n){$b=New-Object byte[] $n;$rng.GetBytes($b);[BitConverter]::ToString($b).Replace('-','').ToLower()}; $ap=NewHex 12; $o=[ordered]@{db_host='127.0.0.1';db_port=3306;db_name='chexian';db_user='chexian';db_pass='';db_charset='utf8mb4';api_secret=(NewHex 32);api_timestamp_tolerance=300;admin_username='admin';admin_password=$ap;listen_addr='0.0.0.0:8081';jwt_secret=(NewHex 32);email_api_primary='';email_api_backup='';email_sender='no-reply@example.com';email_password='';turnstile_secret='';hcaptcha_secret='';captcha_secret='';public_base_url='';static_dir='../admin-web/dist';local_debug_no_db=$false}; $j=ConvertTo-Json -InputObject $o -Depth 4; Set-Content -Path '%DEPLOY_SERVER%\config.json' -Value $j -Encoding UTF8; Write-Output ('ADMIN_INIT_PASSWORD='+$ap)"') do set "%%a=%%b"
 exit /b 0
 
 :NO_NODE
