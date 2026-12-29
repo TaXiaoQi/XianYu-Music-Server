@@ -80,20 +80,25 @@ pub async fn verify_token(cfg: &crate::config::Config, header: Option<&str>, poo
         &jsonwebtoken::Validation::default(),
     )
     .ok()?;
-    let claims = data.claims;
+    let mut claims = data.claims;
     if let Some(pool) = pool {
-        // 账号不存在（已删除）时拒绝；NULL 失效标记视为 0（不拦截），不可与"行不存在"混判
-        let invalid_before: Option<i64> =
-            sqlx::query_scalar("SELECT COALESCE(token_invalid_before, 0) FROM admin_users WHERE id = ?")
-                .bind(claims.sub)
-                .fetch_optional(pool)
-                .await
-                .ok()
-                .flatten();
-        let ts = invalid_before?;
-        if (claims.iat as i64) < ts {
+        // 账号不存在（已删除）、被禁用（status != 1）或令牌早于失效时间一律拒绝；
+        // NULL 失效标记视为 0，不可与"行不存在"混判。
+        // 角色以数据库当前值为准覆盖 JWT 内的 role：降级/停用立即生效，
+        // JWT 里伪造或拼错的 role 不会获得任何权限（fail-closed）。
+        let row: Option<(i64, String, i64)> = sqlx::query_as(
+            "SELECT COALESCE(token_invalid_before, 0), COALESCE(role, ''), COALESCE(status, 0) FROM admin_users WHERE id = ? LIMIT 1",
+        )
+        .bind(claims.sub)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten();
+        let (ts, db_role, status) = row?;
+        if status != 1 || (claims.iat as i64) < ts {
             return None;
         }
+        claims.role = db_role;
     }
     Some(claims)
 }
@@ -383,10 +388,12 @@ fn role_allowed(role: &str, action: &str) -> bool {
     if USER_PRIVACY_ACTIONS.contains(&action) {
         return role == "admin" || role == "super_admin";
     }
+    // fail-closed：仅显式列出的合法角色放行，未知/空/拼错的角色一律拒绝
     match role {
+        "super_admin" | "admin" => true,
         "guest" => is_read_action(action),
         "admin2" => is_read_action(action) || is_feedback_action(action) || is_audit_action(action),
-        _ => true,
+        _ => false,
     }
 }
 
@@ -743,5 +750,23 @@ mod tests {
         assert_eq!(admin_rows[0]["ciyuanxi_id"], "abcd123456");
         assert_eq!(mask_identifier("abc"), "***");
         assert_eq!(mask_identifier(""), "");
+    }
+
+    #[test]
+    fn role_allowed_fail_closed_for_unknown_roles() {
+        // 盲测 R3 F-1：不再是「非 guest/admin2 一律 true」的 fail-open
+        for bad_role in ["", "unknown", "content_editor", "ADMIN", "superadmin", "root", "guest2"] {
+            assert!(!role_allowed(bad_role, "dashboard_stats"), "未知角色 {bad_role:?} 不应获得只读权限");
+            assert!(!role_allowed(bad_role, "get_users"));
+            assert!(!role_allowed(bad_role, "add_admin"));
+            assert!(!role_allowed(bad_role, "restore_backup"));
+            assert!(!role_allowed(bad_role, "get_server_config_file"));
+        }
+        // 合法角色仍按白名单工作
+        assert!(role_allowed("super_admin", "restore_backup"));
+        assert!(role_allowed("admin", "get_users"));
+        assert!(!role_allowed("admin", "restore_backup"));
+        assert!(role_allowed("guest", "dashboard_stats"));
+        assert!(role_allowed("admin2", "approve_avatar"));
     }
 }

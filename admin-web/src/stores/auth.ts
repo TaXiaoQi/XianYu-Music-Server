@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { adminApi, getToken, setToken, clearToken, getAdminUser, setAdminUser } from '@/api/client'
+import { buildPow } from '@/api/email'
 import { clearAdminActivity, markAdminActivity } from '@/utils/adminIdleLogout'
 
 export interface AdminUser {
@@ -29,9 +30,15 @@ export const useAuthStore = defineStore('auth', () => {
   })
 
   async function login(username: string, password: string): Promise<{ success: boolean; msg: string; mustChangePassword?: boolean }> {
+    // 盲测 F-4：管理端登录同样先完成 PoW 人机验证（与服务端 admin_login 前置 require_pow 对应）
+    const powRes = await buildPow()
+    if (!powRes.ok) {
+      return { success: false, msg: powRes.res?.msg || '人机验证计算失败，请重试' }
+    }
     const res = await adminApi<{ token: string; admin_id: number; username: string; role: string; avatar_url?: string; expires_in: number; must_change_password?: boolean }>('admin_login', {
       username,
       password,
+      pow: powRes.pow,
     })
     if (res.code === 200 && res.data) {
       token.value = res.data.token

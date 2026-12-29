@@ -331,7 +331,7 @@ async fn handle_api(
 
     // XYY-01 / XYY-04：install 与 check 不再免签名（且各自 handler 另有访问收敛），防匿名探测
     let no_sign: &[&str] = &[
-        "get_source_status", "upload_avatar",
+        "upload_avatar",
         "deduct_master_quota", "get_master_quota_usage",
         "get_captcha", "verify_captcha", "email_send_code", "email_get_captcha_config", "email_get_turnstile_config", "email_register", "email_login", "email_reset_password", "email_get_profile",
         "open", "get_user_agreement", "get_site_logo", "share_download",
@@ -633,6 +633,15 @@ async fn handle_admin_api(
                 return debug::handle_admin_login(&raw_body, &state.config);
             }
             return service_unavailable();
+        }
+        // 盲测 R3 F-4：管理端登录同样必须完成 PoW；未通过人机验证的请求不进入口令
+        // 校验与失败计数，脚本无法零成本刷管理登录或借失败计数锁定管理员账号。
+        let login_data: serde_json::Value =
+            serde_json::from_str(&raw_body).unwrap_or(serde_json::Value::Null);
+        if let Some(resp) =
+            crate::handlers::auth::pow::require_pow(&login_data, &req_ctx, &state.pool).await
+        {
+            return resp;
         }
         return admin::auth::admin_login(&raw_body, &state.config, &state.pool, &ip).await;
     }

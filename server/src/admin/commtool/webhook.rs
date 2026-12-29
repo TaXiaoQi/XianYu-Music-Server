@@ -103,9 +103,11 @@ pub async fn test_webhook(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Respo
     if url.is_empty() {
         return err(400, "请输入回调地址");
     }
-    if let Err(e) = crate::audit_policy::validate_external_endpoint(&url).await {
-        return err(400, &format!("回调地址不可用: {}", e));
-    }
+    // 盲测 R3 F-2：固定已校验 DNS 并禁用重定向（防 DNS rebinding / 302 跳到内网）
+    let client = match crate::audit_policy::build_ssrf_safe_client(&url, Duration::from_secs(15)).await {
+        Ok(c) => c,
+        Err(e) => return err(400, &format!("回调地址不可用: {}", e)),
+    };
     let payload = if body_template.trim().is_empty() {
         json!({
             "event": "test",
@@ -117,10 +119,6 @@ pub async fn test_webhook(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Respo
         render_template(&body_template, "test", "测试通知", "", "", "")
     };
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .build()
-        .unwrap_or_default();
     let mut req = client.request(reqwest::Method::from_bytes(method.as_bytes()).unwrap_or(reqwest::Method::POST), &url);
     for line in headers_raw.lines() {
         let line = line.trim();
@@ -184,11 +182,14 @@ pub async fn notify_webhook(
     if url.is_empty() {
         return;
     }
-    // 运行时兜底：存量配置若指向内网则跳过外呼
-    if crate::audit_policy::validate_external_endpoint(&url).await.is_err() {
-        tracing::warn!("webhook 地址未通过公网校验，跳过推送: {}", url);
-        return;
-    }
+    // 运行时兜底：存量配置若指向内网则跳过外呼；固定已校验 DNS 并禁用重定向
+    let client = match crate::audit_policy::build_ssrf_safe_client(&url, Duration::from_secs(10)).await {
+        Ok(c) => c,
+        Err(_) => {
+            tracing::warn!("webhook 地址未通过公网校验，跳过推送");
+            return;
+        }
+    };
     let method = read_setting(pool, WH_KEY_METHOD).await;
     let method = if method.is_empty() { "POST".to_string() } else { method };
     let headers_raw = read_setting(pool, WH_KEY_HEADERS).await;
@@ -207,10 +208,6 @@ pub async fn notify_webhook(
         render_template(&body_template, module, title, detail, image_url, link)
     };
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .unwrap_or_default();
     let mut req = client.request(reqwest::Method::from_bytes(method.as_bytes()).unwrap_or(reqwest::Method::POST), &url);
     for line in headers_raw.lines() {
         let line = line.trim();
@@ -277,4 +274,3 @@ pub async fn broadcast_event(
 }
 
 // ===================== WS 客户端自动重连配置 =====================
-

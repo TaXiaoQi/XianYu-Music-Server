@@ -1,7 +1,7 @@
 mod account;
 mod captcha;
 mod login;
-mod pow;
+pub(crate) mod pow;
 mod tv;
 
 pub(crate) use axum::response::Response;

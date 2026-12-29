@@ -315,6 +315,11 @@ pub async fn qq_share_sign(body: &str, ctx: ReqCtx, _pool: &MySqlPool) -> Respon
     if url.is_empty() {
         return ctx.err(400, "分享链接不能为空");
     }
+    // 盲测 R3 F-6：只为本系统/官网域名的链接签发 QQ 分享签名，
+    // 防止官方 AppKey 被用来为任意第三方链接背书（钓鱼辅助原语）。
+    if !is_allowed_qq_share_host_for(&ctx.config.public_base_url, &ctx.config.share_base_url, &url) {
+        return ctx.err(400, "分享链接域名不在允许范围内");
+    }
 
     // QQ 好友(type 2) ark 图文 / QZone(type 3009) 图文，字段名按官方协议
     let share_json = if scene == "qzone" {
@@ -359,4 +364,71 @@ pub async fn qq_share_sign(body: &str, ctx: ReqCtx, _pool: &MySqlPool) -> Respon
             "share_json_sign": sign,
         }),
     )
+}
+
+fn url_host_lower(url: &str) -> Option<String> {
+    let rest = url.split_once("://")?.1;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.contains('@') {
+        return None;
+    }
+    let host = if let Some(stripped) = authority.strip_prefix('[') {
+        stripped.split(']').next().unwrap_or("")
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    let host = host.trim().trim_end_matches('.').to_lowercase();
+    (!host.is_empty()).then_some(host)
+}
+
+/// 校验 QQ 分享签名目标链接的域名白名单：仅允许配置里的 public/share 域名及其
+/// 官网主域（xianyumusic.cn / www.xianyumusic.cn），必须是 http(s) 绝对地址。
+fn is_allowed_qq_share_host_for(public_base: &str, share_base: &str, raw_url: &str) -> bool {
+    let trimmed = raw_url.trim();
+    let lower = trimmed.to_lowercase();
+    if !(lower.starts_with("https://") || lower.starts_with("http://")) {
+        return false;
+    }
+    let Some(host) = url_host_lower(trimmed) else {
+        return false;
+    };
+    let mut allowed: Vec<String> = Vec::new();
+    for cfg_url in [public_base, share_base] {
+        if let Some(h) = url_host_lower(cfg_url.trim()) {
+            allowed.push(h);
+        }
+    }
+    for base in ["xianyumusic.cn", "www.xianyumusic.cn", "share.xianyumusic.cn", "api.xianyumusic.cn"] {
+        allowed.push(base.to_string());
+    }
+    allowed.iter().any(|h| h == &host)
+}
+
+#[cfg(test)]
+mod qq_share_host_tests {
+    use super::is_allowed_qq_share_host_for;
+
+    const PUB: &str = "https://api.xianyumusic.cn";
+    const SHARE: &str = "https://share.xianyumusic.cn";
+
+    #[test]
+    fn allows_official_share_links_only() {
+        assert!(is_allowed_qq_share_host_for(PUB, SHARE, "https://share.xianyumusic.cn/s/abc123"));
+        assert!(is_allowed_qq_share_host_for(PUB, SHARE, "https://api.xianyumusic.cn/s/abc123"));
+        assert!(is_allowed_qq_share_host_for(PUB, SHARE, "https://xianyumusic.cn/"));
+        assert!(is_allowed_qq_share_host_for(PUB, SHARE, "https://www.xianyumusic.cn/download.html"));
+        assert!(is_allowed_qq_share_host_for("", "", "https://share.xianyumusic.cn/s/1"));
+        for bad in [
+            "https://evil.example/phishing",
+            "https://xianyumusic.cn.evil.example/",
+            "https://evil-xianyumusic.cn/",
+            "https://share.xianyumusic.cn@evil.example/",
+            "https://attacker:pass@share.xianyumusic.cn/",
+            "javascript:alert(1)",
+            "ftp://share.xianyumusic.cn/",
+            "//share.xianyumusic.cn/s/1",
+        ] {
+            assert!(!is_allowed_qq_share_host_for(PUB, SHARE, bad), "应拒绝 {bad}");
+        }
+    }
 }

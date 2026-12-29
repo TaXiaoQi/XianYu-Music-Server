@@ -105,6 +105,11 @@ pub async fn scan_tv_login(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Respons
     if status != "pending" && status != "scanned" {
         return ctx.err(410, "二维码已被使用或已取消");
     }
+    // 同一二维码已被其他账号扫码时不允许覆盖（防抢绑他人已扫的登录码）
+    let scanned_by: String = row.try_get::<String, _>("ciyuanxi_id").unwrap_or_default();
+    if status == "scanned" && !scanned_by.is_empty() && scanned_by != ciyuanxi_id {
+        return ctx.err(409, "该二维码已被其他账号扫码，请重新生成");
+    }
     let user = sqlx::query("SELECT id, status, nickname FROM app_users WHERE ciyuanxi_id = ? LIMIT 1")
         .bind(&ciyuanxi_id)
         .fetch_optional(pool)

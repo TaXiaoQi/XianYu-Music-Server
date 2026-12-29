@@ -179,7 +179,7 @@ function leadingZeroBits(bytes: Uint8Array): number {
   return bits
 }
 
-const POW_MAX_ITERATIONS = 5_000_000
+const POW_MAX_ITERATIONS = 12_000_000
 const POW_CHUNK_SIZE = 20_000
 
 function powMatches(saltBytes: Uint8Array, enc: TextEncoder, nonce: string, target: number): boolean {
@@ -226,11 +226,11 @@ export async function getBuiltinCaptcha(): Promise<EmailApiResponse<BuiltinCaptc
   return emailApi<BuiltinCaptcha>('get_captcha', { purpose: 'auth' })
 }
 
-type PowBuild =
+export type PowBuild =
   | { ok: true; pow: { challenge_id: string; nonce: string } }
   | { ok: false; res: EmailApiResponse }
 
-async function buildPow(): Promise<PowBuild> {
+export async function buildPow(): Promise<PowBuild> {
   const ch = await getPowChallenge()
   if (ch.code !== 200 || !ch.data?.challenge_id || !ch.data.salt) {
     return { ok: false, res: ch.code === 200 ? { code: 500, msg: '人机验证挑战无效', data: null } : ch }
