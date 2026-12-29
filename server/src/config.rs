@@ -24,6 +24,10 @@ pub struct Config {
     // 2026-10-28 轮换：acca7562… 因客户端源码泄露（渗透报告 V-01）转入此槽位。
     #[serde(default)]
     pub api_secret_previous: Option<String>,
+    /// 旧 API 密钥过渡截止时间（unix 秒）。配置 api_secret_previous 而未显式指定时，
+    /// 启动默认给 24 小时过渡窗口（最长封顶 7 天）；到期后旧密钥自动失效，无需重启。
+    #[serde(default)]
+    pub api_secret_previous_expires_at: Option<i64>,
     pub admin_username: String,
     pub admin_password: String,
     pub listen_addr: String,
@@ -169,6 +173,34 @@ fn channel_is_allowed(channels: &[String], channel: &str) -> bool {
 }
 
 const KNOWN_DEFAULT_SECRET: &str = "REDACTED_LEGACY_00000000000000000000000000000000";
+const DEFAULT_PREVIOUS_SECRET_TTL_SECS: i64 = 24 * 60 * 60;
+const MAX_PREVIOUS_SECRET_TTL_SECS: i64 = 7 * 24 * 60 * 60;
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn previous_secret_active(prev: Option<&str>, exp: Option<i64>, now: i64) -> bool {
+    prev.map(|p| !p.trim().is_empty()).unwrap_or(false) && exp.map(|e| now < e).unwrap_or(true)
+}
+
+fn normalize_previous_secret_window(cfg: &mut Config) {
+    if cfg.api_secret_previous.as_deref().map(str::trim).filter(|s| !s.is_empty()).is_none() {
+        cfg.api_secret_previous = None;
+        cfg.api_secret_previous_expires_at = None;
+        return;
+    }
+    let now = unix_now();
+    let hard_cap = now + MAX_PREVIOUS_SECRET_TTL_SECS;
+    let exp = cfg
+        .api_secret_previous_expires_at
+        .unwrap_or(now + DEFAULT_PREVIOUS_SECRET_TTL_SECS)
+        .min(hard_cap);
+    cfg.api_secret_previous_expires_at = Some(exp);
+}
 
 impl Config {
     pub fn load() -> Result<Config> {
@@ -196,6 +228,10 @@ impl Config {
             }
             Err(_) => cfg.api_secret_previous.clone(),
         };
+        if let Ok(v) = env::var("API_SECRET_PREVIOUS_EXPIRES_AT") {
+            cfg.api_secret_previous_expires_at = v.trim().parse::<i64>().ok().filter(|ts| *ts > 0);
+        }
+        normalize_previous_secret_window(&mut cfg);
         cfg.captcha_secret = env::var("CAPTCHA_SECRET").unwrap_or(cfg.captcha_secret);
         cfg.turnstile_secret = env::var("TURNSTILE_SECRET").unwrap_or(cfg.turnstile_secret);
         cfg.hcaptcha_secret = env::var("HCAPTCHA_SECRET").unwrap_or(cfg.hcaptcha_secret);
@@ -240,6 +276,16 @@ impl Config {
         channel_is_allowed(&self.allowed_client_channels, channel)
     }
 
+    /// 返回当前仍在过渡期内的旧签名密钥；已到期或已清空时返回 None（V-05）。
+    pub fn active_api_secret_previous(&self) -> Option<&str> {
+        let prev = self.api_secret_previous.as_deref().map(str::trim).filter(|s| !s.is_empty())?;
+        if previous_secret_active(Some(prev), self.api_secret_previous_expires_at, unix_now()) {
+            Some(prev)
+        } else {
+            None
+        }
+    }
+
     pub fn validate_security(&self) -> Result<(), String> {
         if self.local_debug_no_db {
             return Ok(());
@@ -280,17 +326,25 @@ impl Config {
                 self.allowed_client_channels
             );
         }
-        if let Some(prev) = &self.api_secret_previous {
-            if prev.trim().is_empty() {
+        if self.api_secret_previous.is_some() {
+            if self.api_secret_previous.as_deref().is_some_and(|p| p.trim().is_empty()) {
                 return Err("api_secret_previous 为空字符串：要么删除该配置，要么填入过渡期旧密钥".to_string());
             }
-            if prev == &self.api_secret {
+            if self.api_secret_previous.as_deref() == Some(self.api_secret.as_str()) {
                 return Err("api_secret_previous 与 api_secret 相同：过渡密钥必须与当前密钥不同".to_string());
             }
-            tracing::info!(
-                "api_secret 双钥过渡生效：同时接受当前密钥与旧密钥（api_secret_previous），\
-                 客户端全量更新后请删除 api_secret_previous 以彻底作废旧密钥"
-            );
+            if self.active_api_secret_previous().is_some() {
+                let remaining_min = self
+                    .api_secret_previous_expires_at
+                    .map(|e| ((e - unix_now()).max(0)) / 60)
+                    .unwrap_or(0);
+                tracing::info!(
+                    "api_secret 双钥过渡生效（剩余 {} 分钟自动到期）：客户端全量更新后请立即删除 api_secret_previous",
+                    remaining_min
+                );
+            } else {
+                tracing::info!("api_secret_previous 已过过渡期，旧密钥签名已停止接受，请清理该配置项");
+            }
         }
         if self.admin_password.trim().is_empty()
             || (self.admin_username == "admin" && self.admin_password == "adminadmin")
@@ -325,7 +379,7 @@ impl Config {
     }
 
     fn from_env() -> Config {
-        Config {
+        let mut cfg = Config {
             db_host: env::var("DB_HOST").unwrap_or_else(|_| "127.0.0.1".into()),
             db_port: env::var("DB_PORT").ok().and_then(|s| s.parse().ok()).unwrap_or(3306),
             db_name: env::var("DB_NAME").unwrap_or_else(|_| "chexian".into()),
@@ -337,6 +391,10 @@ impl Config {
                 .ok()
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty()),
+            api_secret_previous_expires_at: env::var("API_SECRET_PREVIOUS_EXPIRES_AT")
+                .ok()
+                .and_then(|s| s.trim().parse::<i64>().ok())
+                .filter(|ts| *ts > 0),
             allowed_client_channels: env::var("ALLOWED_CLIENT_CHANNELS")
                 .map(|v| parse_client_channels(&v))
                 .unwrap_or_else(|_| default_allowed_client_channels()),
@@ -379,7 +437,9 @@ impl Config {
                 .filter(|s| !s.is_empty())
                 .collect(),
             fallback: FallbackSection::default(),
-        }
+        };
+        normalize_previous_secret_window(&mut cfg);
+        cfg
     }
 }
 
@@ -394,6 +454,15 @@ mod tests {
         assert_eq!(normalize_client_channel(Some("  ")), CLIENT_CHANNEL_LEGACY);
         assert_eq!(normalize_client_channel(Some(" Official ")), CLIENT_CHANNEL_OFFICIAL);
         assert_eq!(normalize_client_channel(Some("community")), CLIENT_CHANNEL_COMMUNITY);
+    }
+
+    #[test]
+    fn previous_secret_transition_expires_strictly() {
+        assert!(previous_secret_active(Some("old"), Some(2000), 1000));
+        assert!(!previous_secret_active(Some("old"), Some(1000), 1000));
+        assert!(!previous_secret_active(Some("old"), Some(500), 1000));
+        assert!(!previous_secret_active(Some("   "), None, 1000));
+        assert!(!previous_secret_active(None, None, 1000));
     }
 
     #[test]

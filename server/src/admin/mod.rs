@@ -313,6 +313,7 @@ fn is_audit_action(action: &str) -> bool {
 
 fn role_allowed(role: &str, action: &str) -> bool {
     match role {
+        _ if action == "proxy_api_test" => role == "super_admin",
         "guest" => is_read_action(action),
         "admin2" => is_read_action(action) || is_feedback_action(action) || is_audit_action(action),
         _ => true,
@@ -561,6 +562,7 @@ mod tests {
             db_charset: "utf8mb4".into(),
             api_secret: "test_secret".into(),
             api_secret_previous: None,
+            api_secret_previous_expires_at: None,
             api_timestamp_tolerance: 300,
             allowed_client_channels: crate::config::default_allowed_client_channels(),
             admin_username: "admin".into(),

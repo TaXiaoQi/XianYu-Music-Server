@@ -123,8 +123,6 @@ interface TestResult {
 
 // ===== 接口定义（与 Rust 服务器 handlers/mod.rs dispatch 完全对齐） =====
 const mainApis: ApiConfig[] = [
-  { name: 'check', method: 'GET', sign: false, desc: '服务器自检/数据库连接检查', body: {} },
-  { name: 'install', method: 'GET', sign: false, desc: '数据库安装', body: {} },
   { name: 'get_source_status', method: 'GET', sign: false, desc: '获取音源状态', body: {} },
   { name: 'get_captcha', method: 'GET', sign: false, desc: '获取人机验证配置', body: {} },
   { name: 'get_user_agreement', method: 'GET', sign: false, desc: '获取用户协议', body: {} },
@@ -175,7 +173,7 @@ const MAIN_EXPECTED: Record<string, number[]> = {
   submit_appeal: [400, 401],
   upload_avatar: [400],
   delete_account: [400, 401],
-  email_send_code: [200, 429, 500],
+  email_send_code: [400, 429],
   email_register: [400, 401],
   email_login: [400, 401],
   email_reset_password: [400],

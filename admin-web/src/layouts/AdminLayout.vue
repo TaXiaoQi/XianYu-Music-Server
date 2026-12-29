@@ -55,8 +55,8 @@
             <span class="menu-arrow" :style="{ transform: openMenu === 'data' ? 'rotate(90deg)' : '' }">&#9654;</span>
           </div>
           <ul class="submenu" :class="{ open: openMenu === 'data' }">
-            <li><router-link to="/database">数据库管理</router-link></li>
-            <li><router-link to="/api-test">接口测试</router-link></li>
+            <li v-if="auth.isSuper"><router-link to="/database">数据库管理</router-link></li>
+            <li v-if="auth.isSuper"><router-link to="/api-test">接口测试</router-link></li>
             <li><router-link to="/logs">后台日志</router-link></li>
             <li><router-link to="/error-log">报错日志</router-link></li>
             <li><router-link to="/email-log">邮箱机日志</router-link></li>
@@ -267,6 +267,13 @@ const pageTitle = computed(() => (route.meta.title as string) || '仪表盘')
 const notifyLabel = computed(() => (notify.canNotify ? '通知已开启' : '通知未开启'))
 const sensitiveBlocked = computed(() => {
   if (route.meta.sensitive !== true) return false
+  if (
+    (route.name === 'Database' ||
+      route.name === 'MobileDatabase' ||
+      route.name === 'ApiTest' ||
+      route.name === 'MobileApiTest') &&
+    auth.user?.role !== 'super_admin'
+  ) return true
   if (auth.isGuest) return true
   if (auth.user?.role === 'admin2') return !route.path.endsWith('/turnstile-config')
   return false

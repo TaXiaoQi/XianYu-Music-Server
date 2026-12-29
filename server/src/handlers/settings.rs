@@ -404,11 +404,12 @@ pub async fn change_password(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Respo
         if code.is_empty() {
             return ctx.err(400, "忘记原密码时请输入邮箱验证码");
         }
+        let code_digest = crate::handlers::auth::email_code_digest(&ctx.config.jwt_secret, &code);
         let row = sqlx::query(
             "SELECT id FROM email_verify_codes WHERE email = ? AND code = ? AND type = 'change_password' AND used = 0 AND expired_at > NOW() ORDER BY id DESC LIMIT 1",
         )
         .bind(&email)
-        .bind(&code)
+        .bind(&code_digest)
         .fetch_optional(pool)
         .await
         .ok()
@@ -417,7 +418,8 @@ pub async fn change_password(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Respo
             return ctx.err(400, "邮箱验证码错误或已过期");
         };
         let code_id: i64 = row.get("id");
-        let used = sqlx::query("UPDATE email_verify_codes SET used = 1 WHERE id = ? AND used = 0")
+        // 原子删除实现一次性消费（并发重放同一验证码仅一个请求能删除成功）
+        let used = sqlx::query("DELETE FROM email_verify_codes WHERE id = ? AND used = 0")
             .bind(code_id)
             .execute(pool)
             .await
@@ -553,11 +555,12 @@ pub async fn bind_email(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Response {
     if dup {
         return ctx.err(400, "该邮箱已绑定其他账号");
     }
+    let code_digest = crate::handlers::auth::email_code_digest(&ctx.config.jwt_secret, &verify_code);
     let code_row = sqlx::query(
         "SELECT id FROM email_verify_codes WHERE email = ? AND code = ? AND type = 'bind' AND used = 0 AND expired_at > NOW() ORDER BY id DESC LIMIT 1",
     )
     .bind(&email)
-    .bind(&verify_code)
+    .bind(&code_digest)
     .fetch_optional(pool)
     .await
     .ok()
@@ -572,7 +575,7 @@ pub async fn bind_email(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Response {
         .bind(uid)
         .execute(pool)
         .await;
-    let _ = sqlx::query("UPDATE email_verify_codes SET used = 1 WHERE id = ?")
+    let _ = sqlx::query("DELETE FROM email_verify_codes WHERE id = ?")
         .bind(code_id)
         .execute(pool)
         .await;

@@ -8,10 +8,68 @@ use super::{err, log_operation, ok, AdminCtx};
 use crate::shared::helpers::{int_of, parse_body, str_of};
 
 fn backup_dir() -> std::path::PathBuf {
-    std::path::Path::new("beifen").to_path_buf()
+    std::env::var("BACKUP_DIR")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::Path::new("beifen").to_path_buf())
 }
 
 const MAX_FILENAME: usize = 64;
+const BACKUP_ADMIN_ONLY_MSG: &str = "仅超级管理员可操作数据库备份与表数据";
+
+/// V-02：`view_table` 显式非敏感表白名单（新增表默认不可见，防新引入的敏感表被直接拖库）。
+/// 明确排除：admin_users / user_tokens / email_verify_codes / email_test_codes / server_settings /
+/// human_captcha_challenges / tv_login_codes / email_send_log(历史明文验证码主题) / email_test_* /
+/// user_sync_files(大快照) / user_sync_chunks / comm_clients / site_configs。
+const VIEW_TABLE_ALLOWLIST: &[&str] = &[
+    "source_call_log", "login_log", "error_log", "app_users", "pow_challenges",
+    "auth_rate_limits", "api_rate_events", "api_temp_blocks", "admin_operation_log",
+    "admin_login_log", "sign_reject_log", "wallpaper_upload_limits", "email_templates",
+    "music_source_config", "app_versions", "beta_testers", "user_settings", "user_feedback",
+    "user_playlists", "user_playlist_songs", "user_avatar_pending", "user_nickname_pending",
+    "notification_emails", "wallpapers", "themes", "share_log", "share_views", "share_actions",
+    "ciyuanxi_pretty_ids", "master_quota_usage_log", "view_access_log", "play_history",
+    "daily_dislike", "daily_like", "admin_app_login_log", "app_open_log", "input_stats_log",
+    "user_announcement_confirmations", "listen_daily_stats", "listen_events", "banned_devices",
+    "nickname_change_notices", "feedback_collab_requests", "feedback_admin_notifications",
+    "device_presence", "song_catalog", "song_aliases", "recommend_events",
+    "recommend_candidate_pool", "recommend_metrics_daily", "trial_records", "user_entitlements",
+];
+
+/// 敏感列判定：密码、令牌、密钥、验证码、人机验证答案等一律不回显明文（含超管）。
+fn is_sensitive_column(col: &str) -> bool {
+    let c = col.to_ascii_lowercase();
+    c.contains("password")
+        || c.contains("secret")
+        || c.ends_with("_token")
+        || matches!(
+            c.as_str(),
+            "password_hash" | "token" | "auth_token" | "login_token" | "code" | "answer"
+                | "private_key" | "sign_key" | "signer_token" | "cookie" | "sealed"
+        )
+}
+
+fn sanitize_row_for_view(row: &Value) -> Value {
+    let Value::Object(obj) = row else { return row.clone() };
+    let mut out = serde_json::Map::with_capacity(obj.len());
+    for (k, v) in obj {
+        if is_sensitive_column(k) && !v.is_null() {
+            out.insert(k.clone(), Value::String("******".to_string()));
+        } else {
+            // 截断超长文本，避免单元格内嵌大 JSON 撑爆响应
+            let clipped = match v.as_str() {
+                Some(s) if s.chars().count() > 2000 => {
+                    Value::String(format!("{}…", s.chars().take(2000).collect::<String>()))
+                }
+                _ => v.clone(),
+            };
+            out.insert(k.clone(), clipped);
+        }
+    }
+    Value::Object(out)
+}
 
 // ===== 自动备份配置（存于 server_settings KV 表） =====
 const KEY_ENABLED: &str = "auto_backup_enabled";
@@ -73,6 +131,9 @@ fn extract_table_name(stmt: &str) -> String {
 }
 
 pub async fn list_tables(_body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Response {
+    if ctx.role != "super_admin" {
+        return err(403, BACKUP_ADMIN_ONLY_MSG);
+    }
     let schema_tables = crate::schema::table_statements();
     let mut result: Vec<Value> = Vec::new();
     let db_name = &ctx.config.db_name;
@@ -446,6 +507,10 @@ pub async fn data_group_detail(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> 
     let page = int_of(&data, "page");
     let page_num = if page < 1 { 1 } else { page };
     let page_size: i64 = 50;
+    // 令牌/验证码/临时授权码类别对非超管隐藏，防绕过 view_table 读取敏感行
+    if ctx.role != "super_admin" && matches!(key.as_str(), "tokens" | "email_logs" | "temp_data") {
+        return err(403, "该数据类别仅超级管理员可查看");
+    }
     if key == "playlists" || key == "plugins" || key == "favorites" {
         return sync_group_detail(pool, &key, page_num, page_size).await;
     }
@@ -471,6 +536,9 @@ pub async fn data_group_detail(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> 
     // 截断超长文本（如快照 content 字段），避免明细页传输与渲染过大
     let mut rows: Vec<Value> = rows.iter().map(crate::admin::row_to_value).collect();
     for r in rows.iter_mut() {
+        // 对所有角色（含超管）打码 token/code/password/answer 等敏感列
+        let masked = sanitize_row_for_view(r);
+        *r = masked;
         if let Some(obj) = r.as_object_mut() {
             for (_, v) in obj.iter_mut() {
                 if let Some(s) = v.as_str() {
@@ -497,6 +565,9 @@ pub async fn data_group_detail(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> 
 }
 
 pub async fn clear_data_group(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Response {
+    if ctx.role != "super_admin" {
+        return err(403, "仅超级管理员可清空数据类别");
+    }
     let data = parse_body(body);
     let key = str_of(&data, "key").trim().to_string();
     let mut cleared: u64 = 0;
@@ -600,7 +671,10 @@ pub async fn clear_data_group(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> R
     ok("清空完成", json!({ "cleared": cleared, "files_removed": files_removed }))
 }
 
-pub async fn list_backups(_body: &str, _ctx: &AdminCtx, _pool: &MySqlPool) -> Response {
+pub async fn list_backups(_body: &str, ctx: &AdminCtx, _pool: &MySqlPool) -> Response {
+    if ctx.role != "super_admin" {
+        return err(403, BACKUP_ADMIN_ONLY_MSG);
+    }
     let dir = backup_dir();
     let mut backups: Vec<Value> = Vec::new();
     if let Ok(entries) = std::fs::read_dir(&dir) {
@@ -642,6 +716,9 @@ pub async fn list_backups(_body: &str, _ctx: &AdminCtx, _pool: &MySqlPool) -> Re
 }
 
 pub async fn repair_database(_body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Response {
+    if ctx.role != "super_admin" {
+        return err(403, "仅超级管理员可修复数据库结构");
+    }
     let mut created: Vec<String> = Vec::new();
     let mut errors: Vec<Value> = Vec::new();
     for stmt in crate::schema::table_statements() {
@@ -664,16 +741,29 @@ pub async fn repair_database(_body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> R
 }
 
 pub async fn view_table(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Response {
+    if ctx.role != "super_admin" {
+        return err(403, "仅超级管理员可查看数据表");
+    }
     let data = parse_body(body);
     let table_name = str_of(&data, "table_name").trim().to_string();
     let page = int_of(&data, "page");
     let page_num = if page < 1 { 1 } else { page };
     let page_size = 100;
+    // ^[a-z_][a-z0-9_]*$：与表白名单双重校验后才允许拼入 SQL
     if table_name.is_empty()
-        || !table_name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-        || !table_name.chars().next().map(|c| c.is_ascii_alphabetic() || c == '_').unwrap_or(false)
+        || !table_name
+            .chars()
+            .enumerate()
+            .all(|(i, c)| c == '_' || c.is_ascii_lowercase() || (i > 0 && c.is_ascii_digit()))
     {
         return err(400, "无效的表名");
+    }
+    if !VIEW_TABLE_ALLOWLIST.contains(&table_name.as_str()) {
+        tracing::warn!(
+            "view_table blocked non-allowlisted table: admin={} role={} table={}",
+            ctx.username, ctx.role, table_name
+        );
+        return err(403, "该表属于敏感或系统内部表，禁止直接查看");
     }
     let db_name = &ctx.config.db_name;
     tracing::info!("view_table: db_name={}, table_name={}", db_name, table_name);
@@ -711,7 +801,11 @@ pub async fn view_table(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Respons
     .fetch_all(pool)
     .await;
     let rows: Vec<Value> = rows
-        .map(|rs| rs.iter().map(crate::admin::row_to_value).collect())
+        .map(|rs| {
+            rs.iter()
+                .map(|r| sanitize_row_for_view(&crate::admin::row_to_value(r)))
+                .collect()
+        })
         .unwrap_or_default();
     log_operation(pool, ctx, "查看表", &table_name, "").await;
     ok("", json!({
@@ -721,6 +815,9 @@ pub async fn view_table(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Respons
 }
 
 pub async fn backup_db(_body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Response {
+    if ctx.role != "super_admin" {
+        return err(403, BACKUP_ADMIN_ONLY_MSG);
+    }
     match perform_backup(pool, "full").await {
         Ok(outcome) => {
             log_operation(
@@ -760,8 +857,12 @@ pub async fn perform_backup(pool: &MySqlPool, mode: &str) -> Result<BackupOutcom
     let dir = backup_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("无法创建备份目录: {}", e))?;
     let now = chrono::Local::now();
-    // 备份文件 gzip 压缩落盘，节省磁盘体积；旧的 .sql 文件仍可读取/恢复
-    let filename = format!("backup_{}.sql.gz", now.format("%Y%m%d_%H%M%S"));
+    // 备份文件 gzip 压缩落盘；V-09：文件名附加 64bit 随机后缀，防止时间戳枚举（旧的 .sql 仍可恢复）
+    let filename = format!(
+        "backup_{}_{}.sql.gz",
+        now.format("%Y%m%d_%H%M%S"),
+        crate::shared::helpers::random_hex(8)
+    );
     let filepath = dir.join(&filename);
 
     let tables: Vec<String> = sqlx::query("SHOW TABLES")
@@ -1110,6 +1211,9 @@ fn read_backup_text(filepath: &std::path::Path) -> Result<String, String> {
 }
 
 pub async fn view_backup(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Response {
+    if ctx.role != "super_admin" {
+        return err(403, BACKUP_ADMIN_ONLY_MSG);
+    }
     let data = parse_body(body);
     let filename = str_of(&data, "filename").trim().to_string();
     if !sanitize_filename(&filename) {
@@ -1249,6 +1353,9 @@ fn unsafe_sql_reason(stmt: &str) -> Option<&'static str> {
 }
 
 pub async fn delete_backup(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Response {
+    if ctx.role != "super_admin" {
+        return err(403, BACKUP_ADMIN_ONLY_MSG);
+    }
     let data = parse_body(body);
     let filename = str_of(&data, "filename").trim().to_string();
     if !sanitize_filename(&filename) {
@@ -1268,6 +1375,13 @@ pub async fn delete_backup(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Resp
 }
 
 pub async fn download_backup(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Response {
+    if ctx.role != "super_admin" {
+        tracing::warn!(
+            "SECURITY: 非超管尝试下载备份被拒绝 admin={} role={} ip={}",
+            ctx.username, ctx.role, ctx.ip
+        );
+        return err(403, BACKUP_ADMIN_ONLY_MSG);
+    }
     let data = parse_body(body);
     let filename = str_of(&data, "filename").trim().to_string();
     if !sanitize_filename(&filename) {
@@ -1278,11 +1392,70 @@ pub async fn download_backup(body: &str, ctx: &AdminCtx, pool: &MySqlPool) -> Re
         Ok(c) => c,
         Err(_) => return err(404, "备份文件不存在"),
     };
-    log_operation(pool, ctx, "下载备份", &filename, "").await;
+    log_operation(
+        pool,
+        ctx,
+        "下载备份",
+        &filename,
+        &format!("全库备份下载 {} 字节，来源 IP {}", content.len(), ctx.ip),
+    )
+    .await;
+    tracing::warn!(
+        "SECURITY: 超级管理员 {} 下载全库备份 {}（{} 字节，IP {}）",
+        ctx.username, filename, content.len(), ctx.ip
+    );
     let cd = format!("attachment; filename=\"{}\"", filename);
     let mut resp = (axum::http::StatusCode::OK, axum::body::Body::from(content)).into_response();
     if let Ok(hv) = axum::http::HeaderValue::from_str(&cd) {
         resp.headers_mut().insert(axum::http::header::CONTENT_DISPOSITION, hv);
     }
     resp
+}
+
+#[cfg(test)]
+mod security_tests {
+    use super::*;
+
+    #[test]
+    fn view_table_allowlist_is_well_formed_and_excludes_secrets() {
+        let schema_names: std::collections::HashSet<String> = crate::schema::table_statements()
+            .iter()
+            .map(|s| extract_table_name(s))
+            .collect();
+        for &name in VIEW_TABLE_ALLOWLIST {
+            assert!(!name.is_empty() && name.chars().all(|c| c.is_ascii_lowercase() || c == '_'));
+            assert!(schema_names.contains(name), "白名单表 {name} 不在 schema 定义中");
+        }
+        for denied in [
+            "admin_users", "user_tokens", "email_verify_codes", "email_test_codes",
+            "server_settings", "human_captcha_challenges", "tv_login_codes", "email_send_log",
+        ] {
+            assert!(!VIEW_TABLE_ALLOWLIST.contains(&denied), "敏感表 {denied} 不得进入白名单");
+        }
+    }
+
+    #[test]
+    fn sensitive_columns_are_masked_in_view_rows() {
+        assert!(is_sensitive_column("password"));
+        assert!(is_sensitive_column("token"));
+        assert!(is_sensitive_column("code"));
+        assert!(is_sensitive_column("jwt_secret"));
+        assert!(is_sensitive_column("answer"));
+        assert!(!is_sensitive_column("setting_key"));
+        assert!(!is_sensitive_column("song_name"));
+        let row = json!({ "token": "abcdef", "password": "hash", "song_name": "晴天", "code": "123456" });
+        let masked = sanitize_row_for_view(&row);
+        assert_eq!(masked["token"], "******");
+        assert_eq!(masked["password"], "******");
+        assert_eq!(masked["code"], "******");
+        assert_eq!(masked["song_name"], "晴天");
+    }
+
+    #[test]
+    fn randomized_backup_filename_passes_sanitize() {
+        let name = format!("backup_{}_{}.sql.gz", "20261228_174048", crate::shared::helpers::random_hex(8));
+        assert_eq!(name.len(), 46);
+        assert!(sanitize_filename(&name));
+        assert!(name.len() <= MAX_FILENAME);
+    }
 }

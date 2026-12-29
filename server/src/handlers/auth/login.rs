@@ -119,11 +119,12 @@ pub async fn register(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Response {
 
     let _ip = ctx.client_ip.clone();
 
+    let code_digest = super::email_code_digest(&ctx.config.jwt_secret, &verify_code);
     let code_row = sqlx::query(
         "SELECT * FROM email_verify_codes WHERE email = ? AND code = ? AND type = 'register' AND used = 0 AND expired_at > NOW() ORDER BY id DESC LIMIT 1",
     )
     .bind(&email)
-    .bind(&verify_code)
+    .bind(&code_digest)
     .fetch_optional(pool)
     .await
     .ok()
@@ -132,7 +133,7 @@ pub async fn register(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Response {
         return ctx.err(400, "验证码无效或已过期");
     };
     let code_id: i64 = code_row.try_get("id").unwrap_or(0);
-    let _ = sqlx::query("UPDATE email_verify_codes SET used = 1 WHERE id = ?")
+    let _ = sqlx::query("DELETE FROM email_verify_codes WHERE id = ?")
         .bind(code_id)
         .execute(pool)
         .await;
@@ -358,11 +359,12 @@ pub async fn login_by_code(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Respons
     if let Some(resp) = require_captcha(&data, &ctx, pool, "auth").await {
         return resp;
     }
+    let code_digest = super::email_code_digest(&ctx.config.jwt_secret, &verify_code);
     let code_row = sqlx::query(
         "SELECT * FROM email_verify_codes WHERE email = ? AND code = ? AND type = 'login' AND used = 0 AND expired_at > NOW() ORDER BY id DESC LIMIT 1",
     )
     .bind(&email)
-    .bind(&verify_code)
+    .bind(&code_digest)
     .fetch_optional(pool)
     .await
     .ok()
@@ -371,7 +373,7 @@ pub async fn login_by_code(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Respons
         return ctx.err(400, "验证码无效或已过期");
     };
     let code_id: i64 = code_row.try_get("id").unwrap_or(0);
-    let _ = sqlx::query("UPDATE email_verify_codes SET used = 1 WHERE id = ?")
+    let _ = sqlx::query("DELETE FROM email_verify_codes WHERE id = ?")
         .bind(code_id)
         .execute(pool)
         .await;

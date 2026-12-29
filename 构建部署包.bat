@@ -99,34 +99,9 @@ copy /Y "server\target\release\server.exe" "%DEPLOY_SERVER%\server.exe" >nul
 :: 复制前端构建产物
 xcopy /E /I /Y "admin-web\dist\*" "%DEPLOY_ADMIN%\" >nul
 
-:: 复制配置文件模板
-if exist "server\config.json" (
-    copy /Y "server\config.json" "%DEPLOY_SERVER%\config.json" >nul
-) else (
-    echo   {> "%DEPLOY_SERVER%\config.json"
-    echo   "db_host": "127.0.0.1",>> "%DEPLOY_SERVER%\config.json"
-    echo   "db_port": 3306,>> "%DEPLOY_SERVER%\config.json"
-    echo   "db_name": "chexian",>> "%DEPLOY_SERVER%\config.json"
-    echo   "db_user": "chexian",>> "%DEPLOY_SERVER%\config.json"
-    echo   "db_pass": "",>> "%DEPLOY_SERVER%\config.json"
-    echo   "db_charset": "utf8mb4",>> "%DEPLOY_SERVER%\config.json"
-    echo   "api_secret": "REDACTED_LEGACY_00000000000000000000000000000000",>> "%DEPLOY_SERVER%\config.json"
-    echo   "api_timestamp_tolerance": 300,>> "%DEPLOY_SERVER%\config.json"
-    echo   "admin_username": "admin",>> "%DEPLOY_SERVER%\config.json"
-    echo   "admin_password": "adminadmin",>> "%DEPLOY_SERVER%\config.json"
-    echo   "listen_addr": "0.0.0.0:8081",>> "%DEPLOY_SERVER%\config.json"
-    echo   "jwt_secret": "",>> "%DEPLOY_SERVER%\config.json"
-    echo   "email_api_primary": "",>> "%DEPLOY_SERVER%\config.json"
-    echo   "email_api_backup": "",>> "%DEPLOY_SERVER%\config.json"
-    echo   "email_sender": "no-reply@example.com",>> "%DEPLOY_SERVER%\config.json"
-    echo   "email_password": "",>> "%DEPLOY_SERVER%\config.json"
-    echo   "turnstile_secret": "",>> "%DEPLOY_SERVER%\config.json"
-    echo   "hcaptcha_secret": "",>> "%DEPLOY_SERVER%\config.json"
-    echo   "captcha_secret": "",>> "%DEPLOY_SERVER%\config.json"
-    echo   "static_dir": "../admin-web/dist",>> "%DEPLOY_SERVER%\config.json"
-    echo   "local_debug_no_db": false>> "%DEPLOY_SERVER%\config.json"
-    echo   }>> "%DEPLOY_SERVER%\config.json"
-)
+:: 只复制无密钥配置模板——严禁把本地含生产密钥的 server\config.json 打进部署包（V-01）
+echo   [安全提示] 部署包仅包含 config.example 模板；生产 config.json 请在服务器本地独立挂载，切勿打包或提交仓库。
+copy /Y "server\config.example.json" "%DEPLOY_SERVER%\config.json" >nul
 
 :: 复制一键启动脚本
 copy /Y "一键启动服务端.bat" "%DEPLOY_DIR%\一键启动服务端.bat" >nul
@@ -147,7 +122,7 @@ echo     └── 一键启动服务端.bat      (双击启动)
 echo.
 echo   部署方式:
 echo   1. 把整个 deploy 文件夹上传到服务器
-echo   2. 编辑 server\config.json 配置数据库等
+    echo   2. 编辑 server\config.json 填入强随机 jwt_secret / api_secret（>=32位）与数据库密码，或配置同名环境变量
 echo   3. 双击「一键启动服务端.bat」启动
 echo   4. 打开 http://服务器IP:8081 登录后台
 echo.

@@ -42,6 +42,34 @@ pub async fn ensure_schema(pool: &MySqlPool) {
     ensure_column(pool, "admin_users", "avatar_url", "varchar(512) NOT NULL DEFAULT ''").await;
     ensure_column(pool, "admin_users", "email", "varchar(128) NOT NULL DEFAULT ''").await;
     ensure_column(pool, "admin_users", "token_invalid_before", "bigint(20) NOT NULL DEFAULT 0").await;
+    // V-08（渗透修复）：验证码改存 HMAC-SHA256 摘要（64 hex），列宽扩至 64；
+    // 同时清除存量明文/已用/过期验证码，并抹除历史 email_send_log 主题中的明文验证码。
+    ensure_varchar_width(pool, "email_verify_codes", "code", 64).await;
+    ensure_varchar_width(pool, "email_test_codes", "code", 64).await;
+    if let Err(e) = sqlx::query(
+        "DELETE FROM email_test_codes WHERE CHAR_LENGTH(code) <> 64 OR used = 1 OR expired_at < NOW()",
+    )
+    .execute(pool)
+    .await
+    {
+        warn!("cleanup legacy email_test_codes failed: {}", e);
+    }
+    if let Err(e) = sqlx::query(
+        "DELETE FROM email_verify_codes WHERE CHAR_LENGTH(code) <> 64 OR used = 1 OR expired_at < NOW()",
+    )
+    .execute(pool)
+    .await
+    {
+        warn!("cleanup legacy email_verify_codes failed: {}", e);
+    }
+    if let Err(e) = sqlx::query(
+        "UPDATE email_send_log SET subject = '历史验证码通知（明文已清除）' WHERE subject REGEXP '验证码: [0-9]{6}$'",
+    )
+    .execute(pool)
+    .await
+    {
+        warn!("sanitize legacy email_send_log subject failed: {}", e);
+    }
     ensure_column(pool, "notification_emails", "notify_wallpaper", "tinyint(1) NOT NULL DEFAULT 1").await;
     ensure_column(pool, "notification_emails", "notify_avatar", "tinyint(1) NOT NULL DEFAULT 1").await;
     ensure_column(pool, "notification_emails", "notify_nickname", "tinyint(1) NOT NULL DEFAULT 1").await;
@@ -376,7 +404,7 @@ static TABLE_STATEMENTS: &[&str] = &[
         "CREATE TABLE IF NOT EXISTS `email_verify_codes` (
             `id` bigint(20) NOT NULL AUTO_INCREMENT,
             `email` varchar(128) NOT NULL DEFAULT '',
-            `code` varchar(8) NOT NULL DEFAULT '',
+            `code` varchar(64) NOT NULL DEFAULT '',
             `type` varchar(32) NOT NULL DEFAULT 'register',
             `ip` varchar(45) NOT NULL DEFAULT '',
             `used` tinyint(1) NOT NULL DEFAULT 0,
@@ -863,7 +891,7 @@ static TABLE_STATEMENTS: &[&str] = &[
         "CREATE TABLE IF NOT EXISTS `email_test_codes` (
             `id` bigint(20) NOT NULL AUTO_INCREMENT,
             `email` varchar(128) NOT NULL DEFAULT '',
-            `code` varchar(8) NOT NULL DEFAULT '',
+            `code` varchar(64) NOT NULL DEFAULT '',
             `type` varchar(32) NOT NULL DEFAULT 'register',
             `used` tinyint(1) NOT NULL DEFAULT 0,
             `expired_at` datetime NOT NULL,

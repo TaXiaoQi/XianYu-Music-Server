@@ -189,6 +189,15 @@ async fn main() -> anyhow::Result<()> {
         tokio::spawn(async move {
             db::ping(&cfg, &pool2).await;
             schema::ensure_schema(&pool2).await;
+            if std::env::var("FORCE_USER_TOKEN_RESET").ok().as_deref() == Some("1") {
+                match sqlx::query("DELETE FROM user_tokens").execute(&pool2).await {
+                    Ok(r) => tracing::warn!(
+                        "FORCE_USER_TOKEN_RESET=1: 已强制注销全部用户登录令牌（清除 {} 行）。请轮换完密钥后移除该环境变量再重启，避免每次重启重复清空。",
+                        r.rows_affected()
+                    ),
+                    Err(e) => tracing::error!("FORCE_USER_TOKEN_RESET 清理 user_tokens 失败: {e}"),
+                }
+            }
             handlers::sync::backfill_legacy_sync_files(&pool2).await;
         });
         let auto_pool = pool.clone();
@@ -262,6 +271,14 @@ async fn handle_api(
     Query(params): Query<HashMap<String, String>>,
     req: Request<Body>,
 ) -> Response {
+    if has_duplicate_action_param(req.uri().query()) {
+        return (
+            StatusCode::BAD_REQUEST,
+            [(axum::http::header::CONTENT_TYPE, "application/json; charset=utf-8")],
+            Body::from(r#"{"code":400,"msg":"参数 action 重复","data":null}"#),
+        )
+            .into_response();
+    }
     let action = params.get("action").cloned().unwrap_or_default();
     if action.is_empty() {
         return (
@@ -312,8 +329,9 @@ async fn handle_api(
         }
     }
 
-    let no_sign: [&str; 23] = [
-        "install", "check", "get_source_status", "upload_avatar",
+    // XYY-01 / XYY-04：install 与 check 不再免签名（且各自 handler 另有访问收敛），防匿名探测
+    let no_sign: &[&str] = &[
+        "get_source_status", "upload_avatar",
         "deduct_master_quota", "get_master_quota_usage",
         "get_captcha", "verify_captcha", "email_send_code", "email_get_captcha_config", "email_get_turnstile_config", "email_register", "email_login", "email_reset_password", "email_get_profile",
         "open", "get_user_agreement", "get_site_logo", "share_download",
@@ -350,8 +368,7 @@ async fn handle_api(
             && (sign::verify_signature(&timestamp, &nonce, &signature, &raw_body, secret, tolerance)
                 || state
                     .config
-                    .api_secret_previous
-                    .as_ref()
+                    .active_api_secret_previous()
                     .is_some_and(|prev| {
                         sign::verify_signature(&timestamp, &nonce, &signature, &raw_body, prev, tolerance)
                     }));
@@ -431,8 +448,7 @@ async fn handle_api(
             .or_else(|| {
                 state
                     .config
-                    .api_secret_previous
-                    .as_ref()
+                    .active_api_secret_previous()
                     .and_then(|prev| sign::aes_decrypt(&raw_body, &iv, prev))
             })
             .unwrap_or_default()
@@ -473,6 +489,49 @@ async fn handle_api(
     handlers::dispatch(&action, &body, ctx, &state.pool).await
 }
 
+// XYY-06（HPP 加固）：原始 query 中出现多个同名 action（含 %61ction 等编码变形）时拒绝处理，
+// 避免前置 WAF 取第一个 action、本服务 HashMap 取最后一个 action 造成解释不一致。
+fn query_pair_key_is_action(pair: &str) -> bool {
+    let raw_key = pair.split('=').next().unwrap_or("");
+    if raw_key == "action" {
+        return true;
+    }
+    if !raw_key.contains('%') && !raw_key.contains('+') {
+        return false;
+    }
+    let bytes = raw_key.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'+' {
+            decoded.push(b' ');
+            i += 1;
+        } else if bytes[i] == b'%' && i + 2 < bytes.len() {
+            match u8::from_str_radix(std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or(""), 16) {
+                Ok(v) => {
+                    decoded.push(v);
+                    i += 3;
+                }
+                Err(_) => {
+                    decoded.push(bytes[i]);
+                    i += 1;
+                }
+            }
+        } else {
+            decoded.push(bytes[i]);
+            i += 1;
+        }
+    }
+    decoded == b"action"
+}
+
+fn has_duplicate_action_param(raw_query: Option<&str>) -> bool {
+    match raw_query {
+        Some(q) => q.split('&').filter(|p| query_pair_key_is_action(p)).count() > 1,
+        None => false,
+    }
+}
+
 fn build_base_url(headers: &HeaderMap, config: &Config) -> String {
     let host = headers
         .get("x-forwarded-host")
@@ -499,6 +558,9 @@ async fn handle_admin_api(
     Query(params): Query<HashMap<String, String>>,
     req: Request<Body>,
 ) -> Response {
+    if has_duplicate_action_param(req.uri().query()) {
+        return admin::err(400, "参数 action 重复");
+    }
     let action = params.get("action").cloned().unwrap_or_default();
     if action.is_empty() {
         return admin::err(404, "未知操作");
@@ -971,4 +1033,16 @@ async fn theme_editor_upload(
     };
     let body = String::from_utf8_lossy(&body_bytes).into_owned();
     handlers::theme_editor::upload(&body, ctx, &state.pool).await
+}
+
+#[cfg(test)]
+mod hpp_security_tests {
+    #[test]
+    fn rejects_duplicate_or_encoded_duplicate_action() {
+        assert!(super::has_duplicate_action_param(Some("action=get_users&action=admin_login")));
+        assert!(super::has_duplicate_action_param(Some("%61ction=a&action=b")));
+        assert!(!super::has_duplicate_action_param(Some("action=check")));
+        assert!(!super::has_duplicate_action_param(Some("xaction=a&action=b")));
+        assert!(!super::has_duplicate_action_param(None));
+    }
 }

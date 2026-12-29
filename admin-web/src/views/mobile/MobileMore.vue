@@ -13,7 +13,12 @@
 </template>
 
 <script setup lang="ts">
-const groups = [
+import { computed } from 'vue'
+import { useAuthStore } from '@/stores/auth'
+
+const auth = useAuthStore()
+
+const allGroups = [
   {
     title: '内容管理',
     items: [
@@ -48,10 +53,16 @@ const groups = [
       { to: '/m/sign-reject-log', label: '签名拦截', desc: '查看签名校验失败流水' },
       { to: '/m/database', label: '数据库管理', desc: '备份、修复与数据清理' },
       { to: '/m/logs', label: '后台日志', desc: '查看后台操作记录' },
-      { to: '/m/api-test', label: '接口测试', desc: '调试服务端接口' },
     ],
   },
 ]
+
+const groups = computed(() =>
+  allGroups.map((g) => ({
+    ...g,
+    items: g.items.filter((it) => it.to !== '/m/database' || auth.isSuper),
+  })),
+)
 </script>
 
 <style scoped>

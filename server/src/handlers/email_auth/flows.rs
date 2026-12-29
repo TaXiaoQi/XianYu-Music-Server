@@ -61,6 +61,8 @@ async fn clear_rate_failures(action: &str, email: &str, pool: &MySqlPool) {
 // 同时保护邮件服务商配额与 Turnstile 校验额度。
 const EMAIL_IP_HOURLY_LIMIT: usize = 10;
 const EMAIL_IP_DAILY_LIMIT: usize = 50;
+// 单邮箱 24h 发送上限：防分布式换 IP 轰炸同一收件人
+const EMAIL_ADDRESS_DAILY_LIMIT: i64 = 10;
 
 fn email_ip_history() -> &'static Mutex<HashMap<String, Vec<i64>>> {
     static HISTORY: OnceLock<Mutex<HashMap<String, Vec<i64>>>> = OnceLock::new();
@@ -125,7 +127,19 @@ pub async fn send_code(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Response {
         return ctx.err(400, "发送过于频繁，请 60 秒后再试");
     }
 
+    let daily_cnt: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM email_test_codes WHERE email = ? AND created_at > DATE_SUB(NOW(), INTERVAL 24 HOUR)",
+    )
+    .bind(&email)
+    .fetch_one(pool)
+    .await
+    .unwrap_or(0);
+    if daily_cnt >= EMAIL_ADDRESS_DAILY_LIMIT {
+        return ctx.err(429, "该邮箱今日验证码发送次数已达上限");
+    }
+
     let code = format!("{:06}", random_int(0, 999999));
+    let code_digest = crate::handlers::auth::email_code_digest(&ctx.config.jwt_secret, &code);
 
     // 新码下发即作废同邮箱全部旧码：任一时刻只有一个有效码，缩小爆破窗口
     let _ = sqlx::query("UPDATE email_test_codes SET used = 1 WHERE email = ? AND used = 0")
@@ -137,7 +151,7 @@ pub async fn send_code(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Response {
         "INSERT INTO email_test_codes (email, code, type, expired_at) VALUES (?, ?, 'register', DATE_ADD(NOW(), INTERVAL 5 MINUTE))",
     )
     .bind(&email)
-    .bind(&code)
+    .bind(&code_digest)
     .execute(pool)
     .await;
 
@@ -191,11 +205,12 @@ pub async fn register(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Response {
         return ctx.err(429, "验证码错误次数过多，请 15 分钟后再试");
     }
 
+    let code_digest = crate::handlers::auth::email_code_digest(&ctx.config.jwt_secret, &code);
     let code_row = sqlx::query(
         "SELECT id FROM email_test_codes WHERE email = ? AND code = ? AND used = 0 AND expired_at > NOW() ORDER BY id DESC LIMIT 1",
     )
     .bind(&email)
-    .bind(&code)
+    .bind(&code_digest)
     .fetch_optional(pool)
     .await
     .ok()
@@ -206,6 +221,15 @@ pub async fn register(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Response {
         return ctx.err(400, "验证码不正确或已过期");
     };
     let code_id: i64 = code_row.try_get("id").unwrap_or(0);
+
+    // 原子消费验证码：并发请求只有一个能把 used 从 0 改为 1
+    let consumed = sqlx::query("UPDATE email_test_codes SET used = 1 WHERE id = ? AND used = 0")
+        .bind(code_id)
+        .execute(pool)
+        .await;
+    if !matches!(consumed, Ok(r) if r.rows_affected() == 1) {
+        return ctx.err(400, "验证码不正确或已过期");
+    }
 
     let existing = sqlx::query("SELECT id FROM email_test_users WHERE email = ?")
         .bind(&email)
@@ -235,10 +259,6 @@ pub async fn register(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Response {
     match ins {
         Ok(result) => {
             let uid = result.last_insert_id() as i64;
-            let _ = sqlx::query("UPDATE email_test_codes SET used = 1 WHERE id = ?")
-                .bind(code_id)
-                .execute(pool)
-                .await;
             clear_rate_failures("email_code_verify", &email, pool).await;
             log_action(pool, uid, &email, "register", &ctx.client_ip).await;
 
@@ -373,11 +393,12 @@ pub async fn reset_password(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Respon
         return ctx.err(429, "验证码错误次数过多，请 15 分钟后再试");
     }
 
+    let code_digest = crate::handlers::auth::email_code_digest(&ctx.config.jwt_secret, &code);
     let code_row = sqlx::query(
         "SELECT id FROM email_test_codes WHERE email = ? AND code = ? AND used = 0 AND expired_at > NOW() ORDER BY id DESC LIMIT 1",
     )
     .bind(&email)
-    .bind(&code)
+    .bind(&code_digest)
     .fetch_optional(pool)
     .await
     .ok()
@@ -388,6 +409,15 @@ pub async fn reset_password(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Respon
         return ctx.err(400, "验证码不正确或已过期");
     };
     let code_id: i64 = code_row.try_get("id").unwrap_or(0);
+
+    // 原子消费验证码后再重置密码，杜绝同一验证码并发重置两次
+    let consumed = sqlx::query("UPDATE email_test_codes SET used = 1 WHERE id = ? AND used = 0")
+        .bind(code_id)
+        .execute(pool)
+        .await;
+    if !matches!(consumed, Ok(r) if r.rows_affected() == 1) {
+        return ctx.err(400, "验证码不正确或已过期");
+    }
 
     let user_row = sqlx::query("SELECT id FROM email_test_users WHERE email = ?")
         .bind(&email)
@@ -407,11 +437,6 @@ pub async fn reset_password(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Respon
     let _ = sqlx::query("UPDATE email_test_users SET password = ? WHERE id = ?")
         .bind(&hash)
         .bind(user_id)
-        .execute(pool)
-        .await;
-
-    let _ = sqlx::query("UPDATE email_test_codes SET used = 1 WHERE id = ?")
-        .bind(code_id)
         .execute(pool)
         .await;
 
@@ -484,4 +509,3 @@ pub async fn get_profile(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Response 
 // ============================================================
 //  单元测试
 // ============================================================
-

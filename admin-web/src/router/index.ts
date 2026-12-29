@@ -1,5 +1,5 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
-import { getToken } from '@/api/client'
+import { getToken, getAdminUser } from '@/api/client'
 import { isAdminSessionExpired, logoutByIdleTimeout, markAdminActivity } from '@/utils/adminIdleLogout'
 import { isMobileBrowser, toMobilePath } from '@/utils/device'
 import { syncAdminViewport } from '@/utils/mobileViewport'
@@ -171,12 +171,17 @@ const routes: RouteRecordRaw[] = [
         component: () => import('@/views/mobile/MobileDatabase.vue'),
         meta: { title: '数据库管理', mobile: true, sensitive: true },
       },
-      {
-        path: 'api-test',
-        name: 'MobileApiTest',
-        component: () => import('@/views/mobile/MobileApiTest.vue'),
-        meta: { title: '接口测试', mobile: true, sensitive: true },
-      },
+      // XYY-05：默认生产构建不打包 API 自测页及其接口定义表；排障时显式 VITE_ENABLE_API_TEST=true 构建
+      ...(import.meta.env.VITE_ENABLE_API_TEST === 'true'
+        ? [
+            {
+              path: 'api-test',
+              name: 'MobileApiTest',
+              component: () => import('@/views/mobile/MobileApiTest.vue'),
+              meta: { title: '接口测试', mobile: true, sensitive: true },
+            } as RouteRecordRaw,
+          ]
+        : []),
       {
         path: 'error-log',
         name: 'MobileErrorLog',
@@ -364,12 +369,16 @@ const routes: RouteRecordRaw[] = [
         component: () => import('@/views/Database.vue'),
         meta: { title: '数据库管理', sensitive: true },
       },
-      {
-        path: 'api-test',
-        name: 'ApiTest',
-        component: () => import('@/views/ApiTest.vue'),
-        meta: { title: '接口测试', sensitive: true },
-      },
+      ...(import.meta.env.VITE_ENABLE_API_TEST === 'true'
+        ? [
+            {
+              path: 'api-test',
+              name: 'ApiTest',
+              component: () => import('@/views/ApiTest.vue'),
+              meta: { title: '接口测试', sensitive: true },
+            } as RouteRecordRaw,
+          ]
+        : []),
       {
         path: ':pathMatch(.*)*',
         name: 'NotFound',
@@ -407,6 +416,16 @@ router.beforeEach((to, _from, next) => {
     next(isMobile && !forceDesktop ? '/m/dashboard' : '/dashboard')
   } else if (!isPublic && hasToken && isMobile && !forceDesktop && !to.path.startsWith('/m')) {
     next(toMobilePath(to.path))
+  } else if (
+    !isPublic &&
+    hasToken &&
+    (to.name === 'ApiTest' ||
+      to.name === 'MobileApiTest' ||
+      to.name === 'Database' ||
+      to.name === 'MobileDatabase') &&
+    getAdminUser()?.role !== 'super_admin'
+  ) {
+    next(to.path.startsWith('/m') ? '/m/dashboard' : '/dashboard')
   } else {
     if (!isPublic && hasToken) {
       markAdminActivity()

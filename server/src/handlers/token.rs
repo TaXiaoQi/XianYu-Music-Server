@@ -19,6 +19,7 @@ const TOKEN_CACHE_MAX_ENTRIES: usize = 4096;
 #[derive(Clone)]
 struct CachedToken {
     ciyuanxi_id: String,
+    device_id: String,
     expires_unix: i64,
     cached_at: i64,
 }
@@ -110,12 +111,6 @@ pub(crate) fn requires_user_token(action: &str) -> bool {
     USER_BOUND_ACTIONS.contains(&action)
 }
 
-const VIEW_OTHER_ACTIONS: &[&str] = &[
-    "favorites_sync_download",
-    "file_sync_download",
-    "file_sync_v2_download_ops",
-];
-
 pub async fn issue(pool: &MySqlPool, ciyuanxi_id: &str, device_id: &str) -> String {
     let token = crate::shared::helpers::random_hex(32);
     let _ = sqlx::query("DELETE FROM user_tokens WHERE ciyuanxi_id = ? AND device_id = ?")
@@ -143,33 +138,17 @@ pub async fn revoke_user(pool: &MySqlPool, ciyuanxi_id: &str) {
         .await;
 }
 
-/// token 落库一律存 SHA-256 摘要（防拖库冒用），查询先按摘要、未命中再按存量明文并原地升级
+/// token 落库一律存 SHA-256 摘要（防拖库冒用）。V-04 修复：彻底移除明文 token 直配回退，
+/// 否则拖库拿到历史明文行即可直接冒充用户。
 /// （sql 需含 id 列，且 token 占位符是唯一绑定参数）
 async fn find_by_token(pool: &MySqlPool, sql: &str, token: &str) -> Option<MySqlRow> {
     let digest = sha256_hex(token.as_bytes());
-    if let Some(row) = sqlx::query(sql)
+    sqlx::query(sql)
         .bind(&digest)
         .fetch_optional(pool)
         .await
         .ok()
         .flatten()
-    {
-        return Some(row);
-    }
-    let row = sqlx::query(sql)
-        .bind(token)
-        .fetch_optional(pool)
-        .await
-        .ok()
-        .flatten()?;
-    if let Ok(id) = row.try_get::<i64, _>("id") {
-        let _ = sqlx::query("UPDATE user_tokens SET token = ? WHERE id = ?")
-            .bind(&digest)
-            .bind(id)
-            .execute(pool)
-            .await;
-    }
-    Some(row)
 }
 
 /// 仅校验 token 有效性并返回归属用户，不比对身份
@@ -206,12 +185,13 @@ enum OwnerState {
     Valid,
     Expired,
     Mismatch,
+    DeviceMismatch,
     Unknown,
 }
 
 async fn verify_lookup(pool: &MySqlPool, key: &str) -> Option<MySqlRow> {
     sqlx::query(
-        "SELECT id, ciyuanxi_id, UNIX_TIMESTAMP(expires_at) AS expires_unix,
+        "SELECT id, ciyuanxi_id, device_id, UNIX_TIMESTAMP(expires_at) AS expires_unix,
                 (expires_at < DATE_ADD(NOW(), INTERVAL ? DAY)) AS need_renew,
                 (last_used_at IS NULL OR last_used_at < DATE_SUB(NOW(), INTERVAL ? SECOND)) AS should_touch
          FROM user_tokens WHERE token = ? AND expires_at > NOW() LIMIT 1",
@@ -230,40 +210,48 @@ async fn verify_lookup(pool: &MySqlPool, key: &str) -> Option<MySqlRow> {
     .flatten()
 }
 
-async fn verify_owner(pool: &MySqlPool, token: &str, identity: &str) -> OwnerState {
+/// 已存 token 绑定了非空 device_id 时，请求若声明了 device_id 则必须一致；
+/// 请求未携带 device_id（旧客户端部分 body）不强制拦截，避免误踢正常在线端。
+fn device_matches(stored_device_id: &str, req_device_id: &str) -> bool {
+    stored_device_id.is_empty()
+        || req_device_id.is_empty()
+        || stored_device_id == req_device_id
+}
+
+async fn verify_owner(
+    pool: &MySqlPool,
+    token: &str,
+    identity: Option<&str>,
+    req_device_id: &str,
+) -> OwnerState {
     let now = now_unix();
     if let Some(cached) = token_cache().lock().unwrap().get(token).cloned() {
         if now - cached.cached_at < TOKEN_CACHE_TTL_SECONDS {
             if cached.expires_unix <= now {
                 return OwnerState::Expired;
             }
-            return if cached.ciyuanxi_id == identity {
-                OwnerState::Valid
-            } else {
-                OwnerState::Mismatch
-            };
+            if !device_matches(&cached.device_id, req_device_id) {
+                return OwnerState::DeviceMismatch;
+            }
+            if identity.is_some_and(|idn| idn != cached.ciyuanxi_id) {
+                return OwnerState::Mismatch;
+            }
+            return OwnerState::Valid;
         }
     }
 
     let digest = sha256_hex(token.as_bytes());
-    let mut row = verify_lookup(pool, &digest).await;
-    if row.is_none() {
-        row = verify_lookup(pool, token).await;
-        if let Some(r) = &row {
-            if let Ok(id) = r.try_get::<i64, _>("id") {
-                let _ = sqlx::query("UPDATE user_tokens SET token = ? WHERE id = ?")
-                    .bind(&digest)
-                    .bind(id)
-                    .execute(pool)
-                    .await;
-            }
-        }
-    }
+    // V-04：只按 SHA-256 摘要查询，不再回退明文 token 比对
+    let row = verify_lookup(pool, &digest).await;
     if let Some(row) = row {
         let id: i64 = row.try_get("id").unwrap_or(0);
         let owner: String = row.get("ciyuanxi_id");
-        if owner != identity {
+        if identity.is_some_and(|idn| idn != owner.as_str()) {
             return OwnerState::Mismatch;
+        }
+        let stored_device_id: String = row.try_get("device_id").unwrap_or_default();
+        if !device_matches(&stored_device_id, req_device_id) {
+            return OwnerState::DeviceMismatch;
         }
         let expires_unix: i64 = row.try_get("expires_unix").unwrap_or(0);
         let need_renew: i64 = row.try_get("need_renew").unwrap_or(0);
@@ -290,6 +278,7 @@ async fn verify_owner(pool: &MySqlPool, token: &str, identity: &str) -> OwnerSta
             token.to_string(),
             CachedToken {
                 ciyuanxi_id: owner,
+                device_id: stored_device_id,
                 expires_unix,
                 cached_at: now,
             },
@@ -327,7 +316,6 @@ pub async fn check_dispatch_auth(
             _ => String::new(),
         })
         .find(|v| !v.is_empty());
-    let identity = identity?;
     let token = data
         .get("token")
         .and_then(|v| v.as_str())
@@ -340,19 +328,29 @@ pub async fn check_dispatch_auth(
         }
         return None;
     }
-    match verify_owner(pool, &token, &identity).await {
+    let req_device_id = ["device_id", "deviceId"]
+        .iter()
+        .map(|k| data.get(*k).and_then(|v| v.as_str()).unwrap_or("").trim().to_string())
+        .find(|v| !v.is_empty())
+        .unwrap_or_else(|| ctx.device_id.clone());
+    // 即使请求体未带身份字段（仅 {token}）也必须验证 token 有效性，不能提前跳过鉴权
+    match verify_owner(pool, &token, identity.as_deref(), &req_device_id).await {
         OwnerState::Valid => None,
-        OwnerState::Mismatch if VIEW_OTHER_ACTIONS.contains(&action) => {
-            record_view_access(pool, &token, &identity, action).await;
-            None
+        OwnerState::DeviceMismatch => {
+            tracing::warn!(
+                "token设备不匹配: action={} body身份={} ip={}",
+                action,
+                identity.as_deref().unwrap_or("-"),
+                ctx.client_ip
+            );
+            Some(ctx.err(401, "登录凭证与当前设备不匹配，请重新登录"))
         }
         OwnerState::Mismatch => {
             // 诊断日志：定位"登录后立马弹失效"（疑似换号后本地残留旧 ciyuanxi_id）
             let owner_now = sqlx::query_scalar::<_, String>(
-                "SELECT ciyuanxi_id FROM user_tokens WHERE token = ? OR token = ? LIMIT 1",
+                "SELECT ciyuanxi_id FROM user_tokens WHERE token = ? LIMIT 1",
             )
             .bind(sha256_hex(token.as_bytes()))
-            .bind(&token)
             .fetch_optional(pool)
             .await
             .ok()
@@ -360,44 +358,33 @@ pub async fn check_dispatch_auth(
             .unwrap_or_default();
             tracing::warn!(
                 "token归属不匹配: action={} body身份={} token归属={} ip={}",
-                action, identity, owner_now, ctx.client_ip
+                action,
+                identity.as_deref().unwrap_or("-"),
+                owner_now,
+                ctx.client_ip
             );
             Some(ctx.err(401, "登录状态与账号不匹配，请重新登录"))
         }
         OwnerState::Expired => {
-            tracing::info!("token已过期: action={} identity={}", action, identity);
+            tracing::info!(
+                "token已过期: action={} identity={}",
+                action,
+                identity.as_deref().unwrap_or("-")
+            );
             Some(ctx.err(401, "登录已过期，请重新登录"))
         }
         OwnerState::Unknown => {
             if ctx.config.require_user_token {
                 tracing::warn!(
                     "token不存在(unknown): action={} body身份={} ip={}",
-                    action, identity, ctx.client_ip
+                    action,
+                    identity.as_deref().unwrap_or("-"),
+                    ctx.client_ip
                 );
                 Some(ctx.err(401, "登录状态已失效，请重新登录"))
             } else {
                 None
             }
         }
-    }
-}
-
-async fn record_view_access(pool: &MySqlPool, token: &str, target: &str, action: &str) {
-    let viewer: Option<String> = find_by_token(
-        pool,
-        "SELECT id, ciyuanxi_id FROM user_tokens WHERE token = ? LIMIT 1",
-        token,
-    )
-    .await
-    .and_then(|row| row.try_get::<String, _>("ciyuanxi_id").ok());
-    if let Some(viewer) = viewer {
-        let _ = sqlx::query(
-            "INSERT INTO view_access_log (viewer_ciyuanxi_id, target_ciyuanxi_id, action) VALUES (?, ?, ?)",
-        )
-        .bind(&viewer)
-        .bind(target)
-        .bind(action)
-        .execute(pool)
-        .await;
     }
 }

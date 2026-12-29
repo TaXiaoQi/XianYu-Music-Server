@@ -166,6 +166,13 @@ const route = useRoute()
 
 const sensitiveBlocked = computed(() => {
   if (route.meta.sensitive !== true) return false
+  if (
+    (route.name === 'Database' ||
+      route.name === 'MobileDatabase' ||
+      route.name === 'ApiTest' ||
+      route.name === 'MobileApiTest') &&
+    auth.user?.role !== 'super_admin'
+  ) return true
   if (auth.isGuest) return true
   if (auth.user?.role === 'admin2') return !route.path.endsWith('/turnstile-config')
   return false

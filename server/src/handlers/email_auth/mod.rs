@@ -48,6 +48,7 @@ mod tests {
             db_charset: "utf8mb4".into(),
             api_secret: "test_secret".into(),
             api_secret_previous: None,
+            api_secret_previous_expires_at: None,
             api_timestamp_tolerance: 300,
             allowed_client_channels: crate::config::default_allowed_client_channels(),
             admin_username: "admin".into(),

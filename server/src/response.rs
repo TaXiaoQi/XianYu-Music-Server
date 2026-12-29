@@ -12,6 +12,8 @@ pub struct ReqCtx {
     pub encrypted: bool,
     pub client_ip: String,
     pub base_url: String,
+    /// 客户端通过 x-device-id / x-device 头携带的设备标识（未携带为空串）
+    pub device_id: String,
 }
 
 impl ReqCtx {
@@ -50,6 +52,15 @@ impl ReqCtx {
             encrypted,
             client_ip,
             base_url,
+            device_id: headers
+                .get("x-device-id")
+                .or_else(|| headers.get("x-device"))
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .trim()
+                .chars()
+                .take(128)
+                .collect(),
         }
     }
 

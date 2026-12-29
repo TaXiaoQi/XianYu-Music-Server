@@ -58,10 +58,34 @@ fn has_non_empty(map: &Map<String, Value>, key: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn public_config(mut config: Value) -> Value {
-    let Some(map) = config.as_object_mut() else {
+fn public_config(config: Value) -> Value {
+    let Some(src) = config.as_object() else {
         return json!({});
     };
+    // 白名单输出：绝不把 config.json 里的 qq_app_key / fallback.signer.token / thunder_client_secret
+    // 或其他未知键原样合并回显（V-01：qq_app_key 正是通过此合并旁路泄露）
+    let safe_keys = [
+        "db_host",
+        "db_port",
+        "db_name",
+        "db_user",
+        "db_charset",
+        "api_timestamp_tolerance",
+        "admin_username",
+        "listen_addr",
+        "email_api_primary",
+        "email_api_backup",
+        "email_sender",
+        "static_dir",
+        "local_debug_no_db",
+        "public_base_url",
+    ];
+    let mut out = Map::new();
+    for key in safe_keys {
+        if let Some(v) = src.get(key) {
+            out.insert(key.to_string(), v.clone());
+        }
+    }
     let sensitive_keys = [
         "db_pass",
         "api_secret",
@@ -71,14 +95,47 @@ fn public_config(mut config: Value) -> Value {
         "captcha_secret",
         "turnstile_secret",
         "hcaptcha_secret",
+        "api_secret_previous",
     ];
-    let snapshot = map.clone();
     for key in sensitive_keys {
-        let has_key = has_non_empty(&snapshot, key);
-        map.insert(key.to_string(), Value::String(String::new()));
-        map.insert(format!("has_{}", key), Value::Bool(has_key));
+        let has_key = has_non_empty(src, key);
+        out.insert(key.to_string(), Value::String(String::new()));
+        out.insert(format!("has_{}", key), Value::Bool(has_key));
     }
-    config
+    Value::Object(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn public_config_never_leaks_extra_secret_keys_from_config_json() {
+        let raw = json!({
+            "db_host": "127.0.0.1",
+            "db_port": 3306,
+            "jwt_secret": "real-jwt-secret",
+            "api_secret": "real-api-secret",
+            "api_secret_previous": "old-api-secret",
+            "qq_app_key": "DUMMY_QQ_KEY_TEST_999",
+            "thunder_client_secret": "thunder-secret",
+            "fallback": { "signer": { "token": "fallback-token" } }
+        });
+        let out = public_config(raw);
+        assert_eq!(out["jwt_secret"], "");
+        assert_eq!(out["has_jwt_secret"], true);
+        assert_eq!(out["api_secret"], "");
+        assert_eq!(out["api_secret_previous"], "");
+        assert_eq!(out["has_api_secret_previous"], true);
+        assert_eq!(out["db_host"], "127.0.0.1");
+        assert!(out.get("qq_app_key").is_none());
+        assert!(out.get("thunder_client_secret").is_none());
+        assert!(out.get("fallback").is_none());
+        let text = serde_json::to_string(&out).unwrap();
+        for leaked in ["DUMMY_QQ_KEY_TEST_999", "real-jwt-secret", "old-api-secret", "fallback-token", "thunder-secret"] {
+            assert!(!text.contains(leaked), "配置回显泄露了敏感值: {leaked}");
+        }
+    }
 }
 
 fn set_string(map: &mut Map<String, Value>, data: &Value, key: &str) {
@@ -152,6 +209,14 @@ fn merge_config_from_body(body: &str, ctx: &AdminCtx) -> Result<Value, String> {
     for key in secret_keys {
         set_secret(map, &data, key);
     }
+    // 旧 API 密钥过渡槽位支持显式传空字符串清除（写入 null -> Option None），轮换后一键关闭旧钥
+    if let Some(v) = data.get("api_secret_previous") {
+        let prev = v.as_str().unwrap_or("").trim().to_string();
+        map.insert(
+            "api_secret_previous".to_string(),
+            if prev.is_empty() { Value::Null } else { Value::String(prev) },
+        );
+    }
 
     set_i64(map, &data, "db_port", 1, 65535)?;
     set_i64(map, &data, "api_timestamp_tolerance", 1, 86400)?;
@@ -171,10 +236,16 @@ fn merge_config_from_body(body: &str, ctx: &AdminCtx) -> Result<Value, String> {
 }
 
 pub async fn get(_body: &str, ctx: &AdminCtx, _pool: &MySqlPool) -> Response {
+    if ctx.role != "super_admin" {
+        return err(403, "仅超级管理员可查看服务端配置文件");
+    }
     ok("ok", public_config(read_config_value(ctx)))
 }
 
 pub async fn get_no_db(_body: &str, ctx: &AdminCtx) -> Response {
+    if ctx.role != "super_admin" {
+        return err(403, "仅超级管理员可查看服务端配置文件");
+    }
     ok("ok", public_config(read_config_value(ctx)))
 }
 
@@ -208,4 +279,3 @@ pub async fn save_no_db(body: &str, ctx: &AdminCtx) -> Response {
     }
     ok("保存成功，重启服务端后生效", public_config(config))
 }
-

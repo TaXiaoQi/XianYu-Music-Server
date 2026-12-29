@@ -37,17 +37,28 @@ pub async fn error(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Response {
 }
 
 pub async fn check(ctx: ReqCtx, pool: &MySqlPool) -> Response {
-    // V-04（渗透修复）：只返回连接布尔值，不再枚举数据库表名（表结构属部署敏感信息）
-    let conn_ok = sqlx::query("SELECT 1").execute(pool).await.is_ok();
-    ctx.json(200, "检测完成", Some(json!({ "connection": conn_ok })))
+    // XYY-04（渗透修复）：不再向外部暴露数据库连通状态，仅返回进程存活静态标记。
+    // 真实 DB 连通状态由内部运维在服务器本机/管理后台查看。
+    let _ = pool;
+    ctx.json(200, "ok", Some(json!({ "status": "ok" })))
 }
 
 pub async fn install(ctx: ReqCtx, pool: &MySqlPool) -> Response {
+    // XYY-01（渗透修复）：安装接口默认彻底关闭（返回 404，与未知路由一致）。
+    // 表结构初始化本就在启动迁移 schema::ensure_schema 完成，此接口仅为遗留兼容桩。
+    // 仅在排障确需时显式设置环境变量 ENABLE_INSTALL_API=1 才会临时开启。
+    if std::env::var("ENABLE_INSTALL_API").ok().as_deref() != Some("1") {
+        return ctx.err(404, "未知操作");
+    }
+    tracing::warn!(
+        "SECURITY install 桩接口被调用（ENABLE_INSTALL_API=1 临时开启）: ip={}",
+        ctx.client_ip
+    );
     let conn_ok = sqlx::query("SELECT 1").execute(pool).await.is_ok();
     if !conn_ok {
         return ctx.err(500, "数据库连接失败");
     }
-    ctx.json(200, "安装完成", Some(json!([])))
+    ctx.json(200, "数据库结构已由启动迁移自动维护，无需手动安装", Some(json!([])))
 }
 
 pub async fn app_open(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Response {

@@ -71,9 +71,10 @@ pub async fn send_verify_code(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Resp
         return ctx.err(429, "请求过于频繁，请稍后再试");
     }
     let code = format!("{:06}", crate::shared::helpers::random_int(100000, 999999));
+    let code_digest = super::email_code_digest(&ctx.config.jwt_secret, &code);
     let _ = sqlx::query("INSERT INTO email_verify_codes (email, code, type, ip, expired_at) VALUES (?,?,?,?,DATE_ADD(NOW(), INTERVAL 10 MINUTE))")
         .bind(&email)
-        .bind(&code)
+        .bind(&code_digest)
         .bind(&typ)
         .bind(&ip)
         .execute(pool)
@@ -111,7 +112,8 @@ pub async fn send_verify_code(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Resp
             (0i64, e.clone())
         }
     };
-    let subject = format!("弦予APP - {}验证码: {}", type_label, code);
+    // V-08：邮件投递日志 subject 严禁写入明文验证码（view_table/后台日志页均可见）
+    let subject = format!("弦予APP - {}验证码", type_label);
     let _ = sqlx::query(
         "INSERT INTO email_send_log (email, subject, interface_id, template_id, status, error_msg, ip) VALUES (?,?,?,?,?,?,?)",
     )
@@ -162,11 +164,12 @@ pub async fn reset_password(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Respon
     if !exists {
         return ctx.err(400, "该邮箱未注册");
     }
+    let code_digest = super::email_code_digest(&ctx.config.jwt_secret, &verify_code);
     let code_row = sqlx::query(
         "SELECT * FROM email_verify_codes WHERE email = ? AND code = ? AND type = 'reset_password' AND used = 0 AND expired_at > NOW() ORDER BY id DESC LIMIT 1",
     )
     .bind(&email)
-    .bind(&verify_code)
+    .bind(&code_digest)
     .fetch_optional(pool)
     .await
     .ok()
@@ -175,7 +178,8 @@ pub async fn reset_password(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Respon
         return ctx.err(400, "验证码无效或已过期");
     };
     let code_id: i64 = code_row.try_get("id").unwrap_or(0);
-    let _ = sqlx::query("UPDATE email_verify_codes SET used = 1 WHERE id = ?")
+    // 使用后立即物理删除，不残留到下一次查询窗口
+    let _ = sqlx::query("DELETE FROM email_verify_codes WHERE id = ?")
         .bind(code_id)
         .execute(pool)
         .await;
@@ -243,11 +247,12 @@ pub async fn delete_account(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Respon
         return ctx.err(400, "登录密码错误");
     }
 
+    let code_digest = super::email_code_digest(&ctx.config.jwt_secret, &verify_code);
     let code_row = sqlx::query(
         "SELECT * FROM email_verify_codes WHERE email = ? AND code = ? AND type = 'delete_account' AND used = 0 AND expired_at > NOW() ORDER BY id DESC LIMIT 1",
     )
     .bind(&registered_email)
-    .bind(&verify_code)
+    .bind(&code_digest)
     .fetch_optional(pool)
     .await
     .ok()
@@ -257,7 +262,7 @@ pub async fn delete_account(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Respon
     };
 
     let code_id: i64 = code_row.try_get("id").unwrap_or(0);
-    let _ = sqlx::query("UPDATE email_verify_codes SET used = 1 WHERE id = ?")
+    let _ = sqlx::query("DELETE FROM email_verify_codes WHERE id = ?")
         .bind(code_id)
         .execute(pool)
         .await;
@@ -384,11 +389,12 @@ pub async fn preverify_delete_account(body: &str, ctx: ReqCtx, pool: &MySqlPool)
         return ctx.err(400, "登录密码错误");
     }
 
+    let code_digest = super::email_code_digest(&ctx.config.jwt_secret, &verify_code);
     let code_row = sqlx::query(
         "SELECT id FROM email_verify_codes WHERE email = ? AND code = ? AND type = 'delete_account' AND used = 0 AND expired_at > NOW() ORDER BY id DESC LIMIT 1",
     )
     .bind(&registered_email)
-    .bind(&verify_code)
+    .bind(&code_digest)
     .fetch_optional(pool)
     .await
     .ok()
