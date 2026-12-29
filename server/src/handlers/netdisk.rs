@@ -53,18 +53,43 @@ fn pct_encode(s: &str) -> String {
 }
 
 /// 下发侧改写：蓝奏云/移动云盘分享链接一律走代理解析端点，
-/// 其余链接走原有 absolutize 逻辑原样下发
-pub fn rewrite_download_url(base_url: &str, public_base: &str, raw_url: &str, pwd: &str) -> String {
+/// 其余链接走原有 absolutize 逻辑原样下发。
+/// V-12：访问密码不再拼进 `/api/dl` URL（避免随公开元数据/响应泄露），
+/// `resolve_dl` 在服务端按 `u` 反查后台版本配置里的 `downloadPwd`。
+pub fn rewrite_download_url(base_url: &str, public_base: &str, raw_url: &str, _pwd: &str) -> String {
     let raw = raw_url.trim();
     if raw.is_empty() || !(is_lanzou_url(raw) || is_yun139_share_url(raw)) {
         return crate::handlers::upload::absolutize_media_url_with(base_url, public_base, raw);
     }
-    let mut path = format!("/api/dl?u={}", pct_encode(raw));
-    let pwd = pwd.trim();
-    if !pwd.is_empty() {
-        path.push_str(&format!("&p={}", pct_encode(pwd)));
-    }
+    let path = format!("/api/dl?u={}", pct_encode(raw));
     crate::handlers::upload::absolutize_media_url_with(base_url, public_base, &path)
+}
+
+/// 按分享链接反查后台「版本下发」配置中的访问密码；密码只停留在服务端，不下发到任何公开响应。
+async fn configured_download_pwd(pool: &sqlx::MySqlPool, target: &str) -> String {
+    let Some(value) = crate::site_config_store::get_json(
+        pool,
+        "desktop_versions",
+        Some(std::path::Path::new("api/version.json")),
+    )
+    .await
+    else {
+        return String::new();
+    };
+    let Some(arr) = value.as_array() else {
+        return String::new();
+    };
+    for item in arr {
+        if item.get("downloadUrl").and_then(|v| v.as_str()).map(str::trim) == Some(target) {
+            return item
+                .get("downloadPwd")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+        }
+    }
+    String::new()
 }
 
 // ===================== 解析结果缓存 =====================
@@ -508,7 +533,10 @@ pub async fn resolve_dl(
     Query(params): Query<HashMap<String, String>>,
 ) -> Response {
     let target = params.get("u").map(|u| u.trim().to_string()).unwrap_or_default();
-    let pwd = params.get("p").map(|p| p.trim().to_string()).unwrap_or_default();
+    let mut pwd = params.get("p").map(|p| p.trim().to_string()).unwrap_or_default();
+    if pwd.is_empty() && state.db_ready {
+        pwd = configured_download_pwd(&state.pool, &target).await;
+    }
     if target.is_empty() || !(is_lanzou_url(&target) || is_yun139_share_url(&target)) || !target.starts_with("http") {
         return (StatusCode::BAD_REQUEST, "invalid link").into_response();
     }

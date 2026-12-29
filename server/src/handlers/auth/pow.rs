@@ -12,7 +12,13 @@
 use super::*;
 
 const POW_TTL_MINUTES: i64 = 2;
-const POW_CHALLENGE_PER_MINUTE: i64 = 30;
+// V-11（第二轮渗透）：难度 20 时 Python 约 0.17~0.75s 可解，提到 22 会让纯 JS
+// 网页端 `solvePow` 耗时 13~15s 且 500 万上限下约 3 成概率解不出（实测）；且邮件
+// 通道另有 IP 10/时、50/日与单邮箱 10/日配额。故保持难度 20（仍可由
+// POW_DIFFICULTY 上调），改为收紧按 IP 的挑战签发配额与未消费并发上限。
+const POW_CHALLENGE_PER_MINUTE: i64 = 15;
+const POW_CHALLENGE_PER_HOUR: i64 = 150;
+const POW_OUTSTANDING_PER_IP: i64 = 12;
 const POW_DIFFICULTY_MIN: u32 = 12;
 const POW_DIFFICULTY_MAX: u32 = 28;
 
@@ -31,6 +37,25 @@ pub async fn get_pow_challenge(_body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Re
     .unwrap_or(0);
     if recent >= POW_CHALLENGE_PER_MINUTE {
         return ctx.err(429, "请求过于频繁，请稍后再试");
+    }
+    let hourly: i64 = sqlx::query(
+        "SELECT COUNT(*) AS cnt FROM pow_challenges WHERE ip = ? AND created_at > DATE_SUB(NOW(), INTERVAL 1 HOUR)",
+    )
+    .bind(&ip)
+    .fetch_one(pool)
+    .await
+    .map(|r| r.get("cnt"))
+    .unwrap_or(0);
+    let outstanding: i64 = sqlx::query(
+        "SELECT COUNT(*) AS cnt FROM pow_challenges WHERE ip = ? AND used = 0 AND expires_at > NOW()",
+    )
+    .bind(&ip)
+    .fetch_one(pool)
+    .await
+    .map(|r| r.get("cnt"))
+    .unwrap_or(0);
+    if hourly >= POW_CHALLENGE_PER_HOUR || outstanding >= POW_OUTSTANDING_PER_IP {
+        return ctx.err(429, "挑战请求过于频繁，请稍后再试");
     }
 
     let _ = sqlx::query(
@@ -146,4 +171,17 @@ fn leading_zero_bits(digest: &[u8]) -> u32 {
         }
     }
     bits
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pow_rate_limits_are_tightened() {
+        assert!(POW_CHALLENGE_PER_MINUTE <= 15 && POW_CHALLENGE_PER_MINUTE > 0);
+        assert!(POW_CHALLENGE_PER_HOUR <= POW_CHALLENGE_PER_MINUTE * 15);
+        assert!(POW_OUTSTANDING_PER_IP > 0 && POW_OUTSTANDING_PER_IP <= 15);
+        assert!(POW_DIFFICULTY_MIN < POW_DIFFICULTY_MAX);
+    }
 }

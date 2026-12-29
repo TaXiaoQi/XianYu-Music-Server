@@ -307,13 +307,58 @@ fn is_audit_action(action: &str) -> bool {
             | "save_banned_words_config"
             | "test_banned_words"
             | "get_captcha_config"
-            | "save_captcha_config"
     )
 }
 
+/// V-10（第二轮渗透）：仅超级管理员可执行的高危动作。
+/// 一级管理员（admin）被钓鱼/撞库后不得借此推送恶意安装包、重置用户密码/邮箱、
+/// 覆盖服务器/邮件/验证码密钥配置或切换签名密钥；数据库与管理员账号管理在
+/// handler 内原有超管校验基础上统一上提到 role_allowed。
+pub(crate) const SUPER_ADMIN_ONLY_ACTIONS: &[&str] = &[
+    // 版本发布与安装包下发（供应链投毒面）
+    "upload_package",
+    "save_desktop_version",
+    "delete_desktop_version",
+    // 数据库与备份（与 db.rs handler 守卫保持一致）
+    "repair_database",
+    "view_table",
+    "backup_db",
+    "view_backup",
+    "download_backup",
+    "restore_backup",
+    "delete_backup",
+    "list_tables",
+    "list_backups",
+    "list_data_groups",
+    "data_group_detail",
+    "clear_data_group",
+    "import_db",
+    "get_auto_backup_config",
+    "save_auto_backup_config",
+    // 服务器配置与签名密钥 / 代理自测
+    "get_server_config_file",
+    "save_server_config_file",
+    "switch_fallback_signer_key",
+    "proxy_api_test",
+    // 管理员账号体系（与 admins.rs handler 守卫一致）
+    "add_admin",
+    "delete_admin",
+    "toggle_admin_status",
+    "change_admin_role",
+    // 用户登录凭据变更（可直接接管任意用户账号）
+    "set_user_password",
+    "change_user_email",
+    // 全局邮件 SMTP / 人机验证密钥 / 客户端插件解析规则写入
+    "update_email_config",
+    "save_captcha_config",
+    "set_plugin_format_rules",
+];
+
 fn role_allowed(role: &str, action: &str) -> bool {
+    if SUPER_ADMIN_ONLY_ACTIONS.contains(&action) {
+        return role == "super_admin";
+    }
     match role {
-        _ if action == "proxy_api_test" => role == "super_admin",
         "guest" => is_read_action(action),
         "admin2" => is_read_action(action) || is_feedback_action(action) || is_audit_action(action),
         _ => true,
@@ -323,6 +368,7 @@ fn role_allowed(role: &str, action: &str) -> bool {
 pub async fn dispatch(action: &str, body: &str, ctx: AdminCtx, pool: &MySqlPool) -> Response {
     if !role_allowed(&ctx.role, action) {
         let msg = match ctx.role.as_str() {
+            r if r != "super_admin" && SUPER_ADMIN_ONLY_ACTIONS.contains(&action) => "该操作仅超级管理员可执行",
             "guest" => "访客账号仅可查看，不能操作",
             "admin2" => "二级管理仅可操作反馈与审核",
             _ => "当前账号无权限执行该操作",
@@ -605,5 +651,37 @@ mod tests {
         assert_eq!(claims.sub, 7);
         assert_eq!(claims.username, "tester");
         assert_eq!(claims.role, "super_admin");
+    }
+
+    #[test]
+    fn super_admin_only_actions_blocked_for_lower_roles() {
+        for action in SUPER_ADMIN_ONLY_ACTIONS {
+            assert!(role_allowed("super_admin", action), "super_admin 应可执行 {action}");
+            for role in ["admin", "admin2", "guest"] {
+                assert!(!role_allowed(role, action), "{role} 不应可执行 {action}");
+            }
+        }
+        // 原 handler 内已有超管校验的关键动作必须全部收录，杜绝分级口径不一致
+        for must in [
+            "upload_package", "save_desktop_version", "restore_backup", "import_db",
+            "save_server_config_file", "switch_fallback_signer_key", "set_user_password",
+            "change_user_email", "add_admin", "delete_admin", "proxy_api_test",
+        ] {
+            assert!(SUPER_ADMIN_ONLY_ACTIONS.contains(&must), "缺少动作 {must}");
+        }
+    }
+
+    #[test]
+    fn admin_retains_user_content_feedback_management() {
+        for action in [
+            "get_users", "toggle_user_status", "add_user", "change_user_nickname",
+            "add_wallpaper", "change_theme_status", "add_announcement",
+            "update_feedback_status", "resolve_feedback", "approve_avatar",
+        ] {
+            assert!(role_allowed("admin", action), "admin 应保留日常管理动作 {action}");
+        }
+        // 二级管理不得写人机验证密钥
+        assert!(!role_allowed("admin2", "save_captcha_config"));
+        assert!(role_allowed("admin2", "update_feedback_status"));
     }
 }

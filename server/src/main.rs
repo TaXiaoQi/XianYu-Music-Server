@@ -551,6 +551,49 @@ fn build_base_url(headers: &HeaderMap, config: &Config) -> String {
     format!("{}://{}", scheme, host)
 }
 
+/// V-13：后台 API 仅允许后台域名（默认 `back.xianyumusic.cn`）、本机回环或显式
+/// 配置的 `admin_base_url` 主机访问；官网 / 分享页 / 主题编辑器 / api. 等其它 vhost
+/// 即使反代到同一后端也读不到后台接口（Nginx 已统一 `proxy_set_header Host $host`）。
+fn admin_host_allowed(headers: &HeaderMap, admin_base_url: &str) -> bool {
+    let raw = headers
+        .get(axum::http::header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .trim();
+    if raw.is_empty() {
+        return false;
+    }
+    let host = if let Some(rest) = raw.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("").to_ascii_lowercase()
+    } else {
+        raw.split(':').next().unwrap_or("").trim().to_ascii_lowercase()
+    };
+    if host == "back.xianyumusic.cn" || host == "localhost" || host == "127.0.0.1" || host == "::1" {
+        return true;
+    }
+    if let Some(custom) = admin_base_url_host(admin_base_url) {
+        if host == custom {
+            return true;
+        }
+    }
+    false
+}
+
+fn admin_base_url_host(admin_base_url: &str) -> Option<String> {
+    let trimmed = admin_base_url.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let after_scheme = trimmed.split("://").nth(1).unwrap_or(trimmed);
+    let hostport = after_scheme.split('/').next().unwrap_or("");
+    let host = hostport.split(':').next().unwrap_or("").trim().to_ascii_lowercase();
+    if host.is_empty() {
+        None
+    } else {
+        Some(host)
+    }
+}
+
 async fn handle_admin_api(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -558,6 +601,9 @@ async fn handle_admin_api(
     Query(params): Query<HashMap<String, String>>,
     req: Request<Body>,
 ) -> Response {
+    if !admin_host_allowed(&headers, &state.config.admin_base_url) {
+        return (StatusCode::NOT_FOUND, "not found").into_response();
+    }
     if has_duplicate_action_param(req.uri().query()) {
         return admin::err(400, "参数 action 重复");
     }
@@ -669,6 +715,12 @@ async fn serve_site_config(State(state): State<AppState>, req: Request<Body>) ->
     let Some(value) = value else {
         return not_found();
     };
+    let value = if key == "desktop_versions" {
+        let base_url = build_base_url(req.headers(), &state.config);
+        sanitize_public_version_config(&value, &base_url, &state.config.public_base_url)
+    } else {
+        value
+    };
     let body = serde_json::to_string(&value).unwrap_or_else(|_| "null".to_string());
     (
         StatusCode::OK,
@@ -679,6 +731,47 @@ async fn serve_site_config(State(state): State<AppState>, req: Request<Body>) ->
         Body::from(body),
     )
         .into_response()
+}
+
+/// V-12：公开 `/api/version.json` 脱敏。存储字段同时供后台编辑读取（含原始蓝奏链接与
+/// `downloadPwd`），公开下发时与 `get_latest_version` 同口径：删除 `downloadPwd`
+/// 字段并把网盘链接改写为 `/api/dl?u=...`（密码由 `/api/dl` 服务端反查，URL 也不含 `p=`）。
+pub(crate) fn sanitize_public_version_config(
+    value: &serde_json::Value,
+    base_url: &str,
+    public_base: &str,
+) -> serde_json::Value {
+    let Some(arr) = value.as_array() else {
+        return value.clone();
+    };
+    let items: Vec<serde_json::Value> = arr
+        .iter()
+        .map(|item| {
+            let Some(obj) = item.as_object() else {
+                return item.clone();
+            };
+            let mut out = obj.clone();
+            let pwd = out
+                .remove("downloadPwd")
+                .and_then(|v| v.as_str().map(str::to_string))
+                .unwrap_or_default();
+            if let Some(url) = out
+                .get("downloadUrl")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+            {
+                let rewritten = crate::handlers::netdisk::rewrite_download_url(
+                    base_url,
+                    public_base,
+                    &url,
+                    &pwd,
+                );
+                out.insert("downloadUrl".to_string(), serde_json::Value::String(rewritten));
+            }
+            serde_json::Value::Object(out)
+        })
+        .collect();
+    serde_json::Value::Array(items)
 }
 
 async fn serve_apple_app_site_association() -> Response {
@@ -1044,5 +1137,48 @@ mod hpp_security_tests {
         assert!(!super::has_duplicate_action_param(Some("action=check")));
         assert!(!super::has_duplicate_action_param(Some("xaction=a&action=b")));
         assert!(!super::has_duplicate_action_param(None));
+    }
+}
+
+#[cfg(test)]
+mod v11_v13_security_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn admin_host_restricts_non_admin_vhosts() {
+        let mut admin_base = String::new();
+        for allowed in ["back.xianyumusic.cn", "back.xianyumusic.cn:443", "127.0.0.1:8081", "localhost"] {
+            let mut h = HeaderMap::new();
+            h.insert(axum::http::header::HOST, allowed.parse().unwrap());
+            assert!(admin_host_allowed(&h, &admin_base), "{allowed} 应允许访问后台 API");
+        }
+        for blocked in ["share.xianyumusic.cn", "topic.xianyumusic.cn", "xianyumusic.cn", "www.xianyumusic.cn", "api.xianyumusic.cn"] {
+            let mut h = HeaderMap::new();
+            h.insert(axum::http::header::HOST, blocked.parse().unwrap());
+            assert!(!admin_host_allowed(&h, &admin_base), "{blocked} 不应暴露后台 API");
+        }
+        admin_base = "https://ops.example.com/console".into();
+        let mut h = HeaderMap::new();
+        h.insert(axum::http::header::HOST, "ops.example.com".parse().unwrap());
+        assert!(admin_host_allowed(&h, &admin_base));
+    }
+
+    #[test]
+    fn public_version_config_drops_password_everywhere() {
+        let raw = json!([{
+            "version": "2.0.6",
+            "platform": "desktop",
+            "downloadUrl": "https://wwbcd.lanzout.com/s/abc123",
+            "downloadPwd": "4m8z"
+        }]);
+        let clean = sanitize_public_version_config(&raw, "https://back.xianyumusic.cn", "https://back.xianyumusic.cn");
+        let s = serde_json::to_string(&clean).unwrap();
+        assert!(!s.contains("4m8z"), "密码值仍出现在公开 JSON 中: {s}");
+        assert!(clean[0].get("downloadPwd").is_none());
+        let dl = clean[0].get("downloadUrl").and_then(|v| v.as_str()).unwrap_or("");
+        assert!(dl.contains("/api/dl?u="), "下载链接应走服务端代理: {dl}");
+        assert!(!dl.contains("&p="), "URL 中不应带密码参数: {dl}");
+        assert_eq!(clean[0].get("version").and_then(|v| v.as_str()), Some("2.0.6"));
     }
 }
