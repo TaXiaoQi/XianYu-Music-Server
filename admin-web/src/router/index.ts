@@ -210,7 +210,7 @@ const routes: RouteRecordRaw[] = [
         path: 'device-banned',
         name: 'MobileDeviceBanned',
         component: () => import('@/views/mobile/MobileDeviceBanned.vue'),
-        meta: { title: '设备管理', mobile: true },
+        meta: { title: '设备管理', mobile: true, sensitive: true },
       },
       {
         path: ':pathMatch(.*)*',
@@ -241,7 +241,7 @@ const routes: RouteRecordRaw[] = [
         path: 'device-banned',
         name: 'DeviceBanned',
         component: () => import('@/views/DeviceBanned.vue'),
-        meta: { title: '设备管理' },
+        meta: { title: '设备管理', sensitive: true },
       },
       {
         path: 'error-log',

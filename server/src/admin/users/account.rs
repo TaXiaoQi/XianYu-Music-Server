@@ -7,6 +7,9 @@ use super::*;
 use crate::shared::helpers::{default_nickname, int_of, parse_body, str_of, validate_ciyuanxi_id, validate_nickname};
 
 
+// 盲测 F-3：显式列清单替代 SELECT *，password 哈希任何角色均不返回；后续新增敏感列也不会被自动透出
+const USER_LIST_COLUMNS: &str = "id, nickname, email, email_verified, status, ban_reason, ciyuanxi_id, ciyuanxi_id_updated_at, avatar_url, background_url, signature, listen_duration, unique_songs_count, master_quota, created_at, updated_at, last_device_id";
+
 pub async fn get_users(body: &str, _ctx: &AdminCtx, pool: &MySqlPool) -> Response {
     let data = parse_body(body);
     let page = int_of(&data, "page").max(1);
@@ -34,14 +37,14 @@ pub async fn get_users(body: &str, _ctx: &AdminCtx, pool: &MySqlPool) -> Respons
     };
 
     let rows = if keyword.is_empty() {
-        sqlx::query("SELECT * FROM app_users ORDER BY created_at DESC LIMIT ? OFFSET ?")
+        sqlx::query(&format!("SELECT {USER_LIST_COLUMNS} FROM app_users ORDER BY created_at DESC LIMIT ? OFFSET ?"))
             .bind(page_size)
             .bind(offset)
             .fetch_all(pool)
             .await
     } else {
         let pat = format!("%{}%", keyword);
-        sqlx::query("SELECT * FROM app_users WHERE nickname LIKE ? OR email LIKE ? OR ciyuanxi_id LIKE ? ORDER BY created_at DESC LIMIT ? OFFSET ?")
+        sqlx::query(&format!("SELECT {USER_LIST_COLUMNS} FROM app_users WHERE nickname LIKE ? OR email LIKE ? OR ciyuanxi_id LIKE ? ORDER BY created_at DESC LIMIT ? OFFSET ?"))
             .bind(&pat)
             .bind(&pat)
             .bind(&pat)

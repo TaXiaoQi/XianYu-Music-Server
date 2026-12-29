@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const VERIFY_LOCK_THRESHOLD: i64 = 5;
 const VERIFY_LOCK_MINUTES: i64 = 15;
 const VERIFY_FAILURE_WINDOW_MINUTES: i64 = 15;
+const CODE_INVALID_MSG: &str = "验证码不正确或已过期";
 
 async fn rate_limit_locked(action: &str, email: &str, pool: &MySqlPool) -> bool {
     sqlx::query_scalar::<_, i64>(
@@ -406,7 +407,7 @@ pub async fn reset_password(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Respon
 
     let Some(code_row) = code_row else {
         record_rate_failure("email_code_verify", &email, pool).await;
-        return ctx.err(400, "验证码不正确或已过期");
+        return ctx.err(400, CODE_INVALID_MSG);
     };
     let code_id: i64 = code_row.try_get("id").unwrap_or(0);
 
@@ -426,7 +427,9 @@ pub async fn reset_password(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Respon
         .ok()
         .flatten();
     let Some(user_row) = user_row else {
-        return ctx.err(400, "该邮箱尚未注册，请先注册");
+        // 盲测 F-4：即便走到已消费码后的极端边界（如期间账号被删），也统一回验证码错误话术，不暴露注册状态
+        eprintln!("[email_auth] reset_password 有效码对应的邮箱用户不存在（已统一响应）");
+        return ctx.err(400, CODE_INVALID_MSG);
     };
     let user_id: i64 = user_row.try_get("id").unwrap_or(0);
 

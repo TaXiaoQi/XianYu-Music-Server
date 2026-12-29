@@ -211,7 +211,7 @@ pub fn mask_sensitive(role: &str, rows: Vec<Value>) -> Vec<Value> {
     }
     let sensitive = [
         "email", "password", "password_hash", "auth_token", "login_token",
-        "location", "ip", "ban_reason",
+        "location", "ip", "ban_reason", "last_device_id", "device_id",
     ];
     rows.into_iter()
         .map(|v| {
@@ -219,10 +219,36 @@ pub fn mask_sensitive(role: &str, rows: Vec<Value>) -> Vec<Value> {
             for k in sensitive {
                 m.insert(k.to_string(), Value::String(String::new()));
             }
+            // 盲测 F-3：guest 不返回可直接用于定位的完整弦予号，仅保留首尾各 2 位部分掩码
+            if let Some(Value::String(raw)) = m.get("ciyuanxi_id").cloned() {
+                m.insert("ciyuanxi_id".to_string(), Value::String(mask_identifier(&raw)));
+            }
             Value::Object(m)
         })
         .collect()
 }
+
+pub(crate) fn mask_identifier(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() >= 6 {
+        let head: String = chars[..2].iter().collect();
+        let tail: String = chars[chars.len() - 2..].iter().collect();
+        format!("{head}***{tail}")
+    } else if chars.is_empty() {
+        String::new()
+    } else {
+        "***".to_string()
+    }
+}
+
+/// 含用户 IP、设备归属、歌单/收藏快照的隐私读取：仅一级管理员与超管可用（guest/admin2 拒绝）
+pub(crate) const USER_PRIVACY_ACTIONS: &[&str] = &[
+    "list_all_devices",
+    "get_user_devices",
+    "get_device_detail",
+    "get_user_playlists",
+    "get_user_favorites",
+];
 
 fn is_read_action(action: &str) -> bool {
     matches!(
@@ -237,11 +263,8 @@ fn is_read_action(action: &str) -> bool {
             | "dashboard_stats"
             | "get_users"
             | "get_user_stats"
-            // 设备（只读）
+            // 设备（只读）：封禁列表基础信息可只读；全量设备/IP/归属详情归 USER_PRIVACY_ACTIONS
             | "list_banned_devices"
-            | "list_all_devices"
-            | "get_user_devices"
-            | "get_device_detail"
             | "get_user_plugins"
             // 内容（只读）
             | "get_about_config_admin"
@@ -267,8 +290,7 @@ fn is_read_action(action: &str) -> bool {
             | "list_recycle_bin"
             | "feedback_admin_stats"
             // 日志类一律不放行（报错日志/登录日志等涉密读取，访客及低级别不可见）
-            | "get_user_playlists"
-            | "get_user_favorites"
+            // 用户私人歌单/收藏快照（get_user_playlists / get_user_favorites）仅 admin 及以上可访问
     )
 }
 
@@ -358,6 +380,9 @@ fn role_allowed(role: &str, action: &str) -> bool {
     if SUPER_ADMIN_ONLY_ACTIONS.contains(&action) {
         return role == "super_admin";
     }
+    if USER_PRIVACY_ACTIONS.contains(&action) {
+        return role == "admin" || role == "super_admin";
+    }
     match role {
         "guest" => is_read_action(action),
         "admin2" => is_read_action(action) || is_feedback_action(action) || is_audit_action(action),
@@ -369,6 +394,9 @@ pub async fn dispatch(action: &str, body: &str, ctx: AdminCtx, pool: &MySqlPool)
     if !role_allowed(&ctx.role, action) {
         let msg = match ctx.role.as_str() {
             r if r != "super_admin" && SUPER_ADMIN_ONLY_ACTIONS.contains(&action) => "该操作仅超级管理员可执行",
+            _ if USER_PRIVACY_ACTIONS.contains(&action) => {
+                "用户歌单/设备/IP 等隐私数据仅一级管理员及以上可查看"
+            }
             "guest" => "访客账号仅可查看，不能操作",
             "admin2" => "二级管理仅可操作反馈与审核",
             _ => "当前账号无权限执行该操作",
@@ -683,5 +711,37 @@ mod tests {
         // 二级管理不得写人机验证密钥
         assert!(!role_allowed("admin2", "save_captcha_config"));
         assert!(role_allowed("admin2", "update_feedback_status"));
+    }
+
+    #[test]
+    fn blind_f1_f3_privacy_actions_and_guest_masking() {
+        for action in USER_PRIVACY_ACTIONS {
+            assert!(role_allowed("admin", action), "admin 应可看 {action}");
+            assert!(role_allowed("super_admin", action));
+            assert!(!role_allowed("admin2", action), "admin2 不应看隐私 {action}");
+            assert!(!role_allowed("guest", action), "guest 不应看隐私 {action}");
+            assert!(!is_read_action(action));
+        }
+        assert!(role_allowed("guest", "list_banned_devices"));
+        assert!(role_allowed("guest", "get_users"));
+
+        let masked = mask_sensitive(
+            "guest",
+            vec![json!({
+                "id": 42, "ciyuanxi_id": "abcd123456", "ip": "1.2.3.4",
+                "email": "a@b.com", "last_device_id": "dev-secret-123"
+            })],
+        );
+        let row = &masked[0];
+        assert_eq!(row["id"], 42);
+        assert_eq!(row["ciyuanxi_id"], "ab***56");
+        assert_eq!(row["ip"], "");
+        assert_eq!(row["email"], "");
+        assert_eq!(row["last_device_id"], "");
+        // 非 guest 不脱敏
+        let admin_rows = mask_sensitive("admin", vec![json!({"ciyuanxi_id": "abcd123456"})]);
+        assert_eq!(admin_rows[0]["ciyuanxi_id"], "abcd123456");
+        assert_eq!(mask_identifier("abc"), "***");
+        assert_eq!(mask_identifier(""), "");
     }
 }
