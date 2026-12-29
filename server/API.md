@@ -90,15 +90,15 @@ md5(x-timestamp + x-nonce + raw_body + api_secret)
 
 - 请求体：`{ "ciyuanxi_id": "..." }`（token 由客户端信封自动注入）。
 - 服务端基于账号近 90 天播放历史（`play_history`）聚合画像（常听歌手/歌曲/收听规模），决策推荐策略权重并下发"算法 DSL"：策略列表（`artist_search` / `song_search` / `keyword_search` + 权重 + 查询词 + 推荐理由）、排除项（近 14 天听过的歌）、每日种子与目标数量。
-- 客户端在本机调用已安装的音源插件按策略执行搜索，过滤排除项、按权重打分去重、按每日种子洗牌，整理出当日推荐歌曲板块。
+- 客户端在本机按策略查询词调用已安装的音源插件搜索收集候选（桌面/移动端另收集网盘与本地库候选），随后把候选提交 `score_daily_recommend` 由服务端统一打分选曲；客户端不再本地打分、洗牌或执行本地兜底算法。
 - 算法缓存 10 分钟（同用户同日），同一天多次请求返回一致结果；策略与权重由服务端决策，可随时调整无需客户端发版。
 
 #### `score_daily_recommend` 说明（服务端统一打分）
 
 - 请求体：`{ "ciyuanxi_id": "...", "limit": 30, "include_pool": true, "candidates": [{ "song_name": "...", "singer": "...", "album": "", "duration_ms": 0, "cover_url": "", "source": "kg", "source_id": "...", "strategy_id": "artist_explore", "rank": 0, "weight": 0.45 }] }`；`candidates` 最多 1000 条，实际参与打分前 300 条；`limit` 默认 30、上限 50。
 - 客户端（插件搜索 / 网盘 / 本地曲库）只负责收集候选；服务端完成：画像与排除项合并（近 14 天播放 + 90 天不喜欢）、歌名/歌手规范化与 `song_key` 统一、候选沉淀 `song_catalog` / `song_aliases`、统一打分（来源策略与排名、歌手/歌曲偏好、目录热度与完播/收藏率、新鲜度，跳过/不喜欢惩罚）、按 `song_key` 去重、按每日种子稳定排序、同歌手最多 3 首的多样性重排（候选不足时第二轮放宽）。
-- `include_pool` 默认 `true`，会追加服务端 `recommend_candidate_pool` 中热点/新鲜候选（来源 `origin=pool`，`strategy_id=server_pool|server_fresh`）。
-- 响应：`{ version, date, model_version, daily_seed, limit, total_candidates, excluded, duplicates, items: [{ position, song_key, song_name, singer, album, duration_ms, cover_url, source, source_id, strategy_id, origin, reason, score }] }`。
+- `include_pool` 默认 `true`，会追加服务端 `recommend_candidate_pool` 中热点/新鲜候选（来源 `origin=pool`，`strategy_id=server_pool|server_fresh`）；桌面/移动端/手表端当前均显式传 `include_pool: false`，确保只从本端提交的可播放候选中返回结果。
+- 响应：`{ version, date, model_version, daily_seed, limit, total_candidates, excluded, duplicates, items: [{ position, song_key, song_name, singer, album, duration_ms, cover_url, source, source_id, strategy_id, origin, reason, score }] }`。客户端按 `items` 返回顺序映射回本地候选载荷直接展示与缓存，手动刷新重新走完整服务端打分流程。
 - 同用户同日同候选集合缓存 5 分钟；`report_daily_like` / `report_daily_dislike` 会清空该用户缓存。
 
 #### `report_recommend_events` 说明（行为反馈闭环）

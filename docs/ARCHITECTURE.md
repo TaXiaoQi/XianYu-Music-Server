@@ -64,4 +64,9 @@ recommend/service.rs          用例编排 + 算法/打分两级缓存 + 维护�
 1. `admin` 仍直接引用部分 `handlers::*`（如 `handlers::system`、`handlers::upload`、`handlers::token`、`handlers::email_auth`、`handlers::plugin_service`）：后续把这些模块里的业务/模板能力下沉到 `domain`/`service`，handler 与 admin 都只调 service。
 2. 各 `handlers::*` 中仍有内联 SQL：按领域逐个抽 `repo`（优先同步/设置/反馈/分享）。
 3. `AdminLayout.vue` 之外的 admin-web 仍是「API 模块 → 页面直接调用」，后续可按领域加 composable/service 层统一错误与 loading 状态。
-4. 桌面/移动端日推仍在本地执行候选打分与 `get_daily_recommend` 降级路径，后续把执行链切到 `score_daily_recommend` 后即可进一步移除客户端重复打分公式。
+
+### 4. 日推执行链收口（桌面 / 移动端 / 手表端已统一）
+
+- 三端均先调 `get_daily_recommend` 获取策略查询词等 DSL，仅在本机收集候选（插件搜索，桌面/移动端另含网盘与本地库候选），不再在客户端做权重竞争打分、去重选优、`mulberry32` 洗牌换批或本地兜底画像算法。
+- 候选统一提交 `score_daily_recommend`（客户端传 `include_pool: false` 以保证每条结果都能映射回本端可播放的插件/网盘/本地载荷），由服务端完成排除、打分、`song_key` 去重、种子稳定排序与同歌手多样性重排。
+- 客户端缓存直接保存服务端返回的有序 `items`，展示与缓存读取均保持服务端顺序；手动刷新重新走「策略 → 候选收集 → 服务端打分」链路。
