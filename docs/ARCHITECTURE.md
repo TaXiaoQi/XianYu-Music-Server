@@ -45,6 +45,7 @@ handlers/recommend.rs         HTTP 适配（请求 JSON → 命令；结果 → 
         ▼
 recommend/service.rs          用例编排 + 算法/打分两级缓存 + 维护循环
         ├──▶ recommend/domain.rs   纯规则：规范化、song_key、打分、重排、事件解析
+        ├──▶ recommend/engine.rs（+ engine/{build,lr,rank}.rs）  纯算法：CF 共现/预计算池/LR/MMR（无状态、无 sqlx/HTTP）
         └──▶ recommend/repo.rs     MySQL：画像、目录、别名、事件、候选池、日指标
 ```
 

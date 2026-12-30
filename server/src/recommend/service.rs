@@ -3,7 +3,9 @@
 use serde_json::{json, Value};
 use sqlx::MySqlPool;
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use crate::recommend::engine::EngineSnapshot;
 use std::time::{Duration, Instant};
 use xianyu_core::music::recommend::build_algorithm;
 
@@ -19,6 +21,34 @@ const SCORE_CACHE_TTL: Duration = Duration::from_secs(300);
 const SCORE_CACHE_MAX_ENTRIES: usize = 512;
 const PROFILE_CACHE_TTL: Duration = Duration::from_secs(300);
 const PROFILE_CACHE_MAX_ENTRIES: usize = 512;
+
+// ─── 日推 v2 快照原子缓存与代数计数（由 service 统一持有内存状态）───
+static SNAPSHOT: OnceLock<RwLock<Arc<EngineSnapshot>>> = OnceLock::new();
+
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+fn cell() -> &'static RwLock<Arc<EngineSnapshot>> {
+    SNAPSHOT.get_or_init(|| RwLock::new(Arc::new(EngineSnapshot::default())))
+}
+
+pub fn snapshot() -> Arc<EngineSnapshot> {
+    cell()
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| Arc::new(EngineSnapshot::default()))
+}
+
+pub fn generation() -> u64 {
+    GENERATION.load(Ordering::Relaxed)
+}
+
+pub fn publish(mut snap: EngineSnapshot) {
+    let gen = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    snap.generation = gen;
+    if let Ok(mut g) = cell().write() {
+        *g = Arc::new(snap);
+    }
+}
 
 #[derive(Debug)]
 pub enum RecommendError {
@@ -117,7 +147,7 @@ async fn load_profile_cached(pool: &MySqlPool, ciyuanxi_id: &str) -> DailyProfil
 fn algo_cache_get(ciyuanxi_id: &str, date: &str) -> Option<Value> {
     let cache = ALGO_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     let mut guard = cache.lock().ok()?;
-    let cur_gen = engine::generation();
+    let cur_gen = generation();
     let expired = |e: &AlgoCacheEntry| {
         e.date != date || e.at.elapsed() > ALGO_CACHE_TTL || e.gen != cur_gen
     };
@@ -137,7 +167,7 @@ fn algo_cache_put(ciyuanxi_id: String, date: String, algo: Value) {
         if guard.len() >= ALGO_CACHE_MAX_ENTRIES {
             guard.clear();
         }
-        guard.insert(ciyuanxi_id, AlgoCacheEntry { date, gen: engine::generation(), algo, at: Instant::now() });
+        guard.insert(ciyuanxi_id, AlgoCacheEntry { date, gen: generation(), algo, at: Instant::now() });
     }
 }
 
@@ -230,7 +260,7 @@ pub async fn get_daily_algorithm(
         return Ok(algo);
     }
     let profile = load_profile_cached(pool, ciyuanxi_id).await;
-    let snap = engine::snapshot();
+    let snap = snapshot();
     let algo = build_algo_value(ciyuanxi_id, &today, &profile, &snap);
     algo_cache_put(ciyuanxi_id.to_string(), today, algo.clone());
     Ok(algo)
@@ -244,7 +274,7 @@ pub async fn score_daily_recommend(
     mut cmd: ScoreCommand,
 ) -> Result<Value, RecommendError> {
     let today = current_date(pool).await?;
-    let snap = engine::snapshot();
+    let snap = snapshot();
     let use_treatment = snap.built_at > 0 && engine::in_treatment_bucket(ciyuanxi_id);
     let model_version = if use_treatment { engine::MODEL_LR_CF } else { domain::MODEL_VERSION };
     let signature = domain::candidates_signature(&cmd.candidates, cmd.include_pool);
@@ -275,7 +305,7 @@ pub async fn score_daily_recommend(
     let total_candidates = cmd.candidates.len();
     let bg_pool = pool.clone();
     let bg_candidates = cmd.candidates;
-    let _ = tokio::spawn(async move {
+    tokio::spawn(async move {
         repo::upsert_catalog(&bg_pool, &bg_candidates).await;
         repo::upsert_aliases(&bg_pool, &bg_candidates).await;
     });
@@ -424,8 +454,8 @@ pub async fn run_precompute_once(pool: &MySqlPool) {
                 snap.stats.alpha,
                 snap.stats.build_ms
             );
-            engine::publish(snap);
-            let latest = engine::snapshot();
+            publish(snap);
+            let latest = snapshot();
             if let Err(e) = repo::save_precomputed_tables(pool, &latest).await {
                 tracing::warn!("recommend v2 precomputed persist failed (memory snapshot active): {e}");
             }
