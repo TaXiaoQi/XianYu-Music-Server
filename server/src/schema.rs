@@ -37,6 +37,7 @@ pub async fn ensure_schema(pool: &MySqlPool) {
     ensure_column(pool, "app_users", "unique_songs_offset", "int(11) NOT NULL DEFAULT 0").await;
     ensure_column(pool, "app_users", "ciyuanxi_id_updated_at", "datetime NULL").await;
     ensure_column(pool, "listen_daily_stats", "unique_songs_count", "int(11) unsigned NOT NULL DEFAULT 0").await;
+    ensure_column(pool, "song_catalog", "release_at", "bigint(20) NOT NULL DEFAULT 0").await;
     ensure_app_users_username_to_nickname(pool).await;
     ensure_app_users_email_nullable(pool).await;
     ensure_column(pool, "admin_users", "avatar_url", "varchar(512) NOT NULL DEFAULT ''").await;
@@ -1197,6 +1198,7 @@ static TABLE_STATEMENTS: &[&str] = &[
             `first_source` varchar(32) NOT NULL DEFAULT '',
             `last_source` varchar(32) NOT NULL DEFAULT '',
             `last_source_id` varchar(128) NOT NULL DEFAULT '',
+            `release_at` bigint(20) NOT NULL DEFAULT 0,
             `history_play_30d` int(11) NOT NULL DEFAULT 0,
             `expose_count` bigint(20) NOT NULL DEFAULT 0,
             `click_count` bigint(20) NOT NULL DEFAULT 0,

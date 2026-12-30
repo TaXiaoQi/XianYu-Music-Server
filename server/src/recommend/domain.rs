@@ -128,6 +128,8 @@ pub struct Candidate {
     pub(crate) strategy_id: String,
     pub(crate) rank: i64,
     pub(crate) weight: f64,
+    /// 歌曲真实发行时间（UTC epoch 秒；0=未知）。
+    pub(crate) release_at: i64,
     pub(crate) origin: &'static str,
     pub(crate) normalized_title: String,
     pub(crate) normalized_artist: String,
@@ -170,6 +172,7 @@ pub(crate) fn candidate_from_parts(
         strategy_id: clip_chars(strategy_id.trim(), 32),
         rank: rank.clamp(0, 10_000),
         weight: if weight.is_finite() { weight.clamp(0.0, 1.0) } else { 0.0 },
+        release_at: 0,
         origin,
         normalized_title,
         normalized_artist,
@@ -207,6 +210,88 @@ fn candidate_from_value(v: &Value) -> Option<Candidate> {
         weight,
         "client",
     )
+    .map(|mut c| {
+        c.release_at = extract_release_at(v);
+        c
+    })
+}
+
+/// 解析 `YYYY-MM-DD` 为 UTC epoch 秒（纯算法，Hinnant days-from-civil）。
+fn parse_ymd_utc(s: &str) -> Option<i64> {
+    let mut parts = s.trim().splitn(3, |c| c == '-' || c == '/');
+    let y: i64 = parts.next()?.parse().ok()?;
+    let m: i64 = parts.next()?.parse().ok()?;
+    let d_raw = parts.next()?;
+    if d_raw.len() < 2 {
+        return None;
+    }
+    let d: i64 = d_raw[..2].parse().ok()?;
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || !(1900..=2100).contains(&y) {
+        return None;
+    }
+    let y2 = if m <= 2 { y - 1 } else { y };
+    let era = (if y2 >= 0 { y2 } else { y2 - 399 }) / 400;
+    let yoe = y2 - era * 400;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400)
+}
+
+fn normalize_release_number(n: i64) -> i64 {
+    if n > 100_000_000_000 {
+        n / 1000
+    } else if (1900..=2100).contains(&n) {
+        parse_ymd_utc(&format!("{n}-01-01")).unwrap_or(0)
+    } else if n >= 946_684_800 {
+        n
+    } else {
+        0
+    }
+}
+
+/// 从候选 JSON 的可选发行时间字段解析 UTC epoch 秒（支持秒/毫秒/日期字符串/年份）。
+/// 旧客户端不带该字段时返回 0（未知，不影响兼容）。
+pub(crate) fn extract_release_at(v: &Value) -> i64 {
+    const KEYS: &[&str] = &[
+        "release_ts",
+        "release_at",
+        "releaseDate",
+        "release_date",
+        "releaseTime",
+        "release_time",
+        "publishTime",
+        "publish_time",
+        "date",
+        "year",
+    ];
+    for key in KEYS {
+        let Some(x) = v.get(*key) else { continue };
+        let parsed = if let Some(n) = x.as_i64() {
+            normalize_release_number(n)
+        } else if let Some(n) = x.as_f64() {
+            if n.is_finite() && n > 0.0 {
+                normalize_release_number(n as i64)
+            } else {
+                0
+            }
+        } else if let Some(s) = x.as_str() {
+            let s = s.trim();
+            if s.is_empty() {
+                0
+            } else if let Ok(n) = s.parse::<i64>() {
+                normalize_release_number(n)
+            } else {
+                parse_ymd_utc(s).unwrap_or(0)
+            }
+        } else {
+            0
+        };
+        if parsed > 0 {
+            return parsed;
+        }
+    }
+    0
 }
 
 #[derive(Clone, Debug, Default)]
@@ -220,6 +305,8 @@ pub struct CatalogStat {
     pub(crate) favorite: i64,
     pub(crate) dislike: i64,
     pub(crate) age_days: i64,
+    /// 真实发行时间（UTC epoch 秒；0=未知）。
+    pub(crate) release_at: i64,
 }
 
 #[derive(Clone, Debug)]
@@ -260,6 +347,7 @@ pub struct ScoreContext {
     exclude_title: HashSet<String>,
     catalog: HashMap<String, CatalogStat>,
     pub(crate) daily_seed: i64,
+    pub(crate) now_ts: i64,
 }
 
 fn affinity_artists(top: &[(String, i64)]) -> HashMap<String, f64> {
@@ -309,11 +397,13 @@ pub(crate) fn build_context(
     profile: &DailyProfile,
     algo: &Value,
     catalog: HashMap<String, CatalogStat>,
+    now_ts: i64,
 ) -> ScoreContext {
     let mut ctx = ScoreContext {
         artist_aff: affinity_artists(&profile.top_artists),
         song_aff: affinity_songs(&profile.top_songs),
         catalog,
+        now_ts,
         ..Default::default()
     };
 
@@ -385,8 +475,66 @@ pub(crate) struct BaseParts {
     pub song_aff: f64,
     pub popularity: f64,
     pub freshness: f64,
+    /// v2 规则/LR 使用的新鲜度：优先真实发行时间，缺失时回退首次入库时间。
+    pub freshness_v2: f64,
+    /// 新歌亲和度 = 发行新鲜强度 × 歌手亲密度（0..1）。
+    pub new_release_aff: f64,
     pub skip_rate: f64,
     pub dislike_rate: f64,
+}
+
+/// 纯函数：返回 (freshness_v2, new_release_strength)。
+/// 优先真实发行时间；缺失时只有已入 `song_catalog` 的歌曲才用首次入库年龄兜底，
+/// 绝不把“最近有人播放某首老歌”当作新歌。
+pub(crate) fn release_freshness(
+    c: &Candidate,
+    st: Option<&CatalogStat>,
+    now_ts: i64,
+) -> (f64, f64) {
+    let rel_raw = if c.release_at > 0 {
+        c.release_at
+    } else {
+        st.map(|s| s.release_at).unwrap_or(0)
+    };
+    // 发行时间合法性：不早于 20 年前、不超过未来 7 天
+    let sane = rel_raw > 0
+        && rel_raw >= now_ts - 20 * 365 * 86_400
+        && rel_raw <= now_ts + 7 * 86_400;
+    if sane {
+        let age = (now_ts - rel_raw).max(0) as f64 / 86_400.0;
+        let fresh = if age <= 14.0 {
+            1.0
+        } else if age <= 30.0 {
+            0.7
+        } else if age <= 90.0 {
+            0.25
+        } else {
+            0.0
+        };
+        let strength = if age <= 14.0 {
+            1.0
+        } else if age <= 30.0 {
+            0.6
+        } else {
+            0.0
+        };
+        return (fresh, strength);
+    }
+    if let Some(st) = st {
+        let age = st.age_days.max(0) as f64;
+        let fresh = if age <= 14.0 {
+            0.8
+        } else if age <= 30.0 {
+            0.5
+        } else if age <= 90.0 {
+            0.15
+        } else {
+            0.0
+        };
+        let strength = if age <= 7.0 { 0.5 } else { 0.0 };
+        return (fresh, strength);
+    }
+    (0.0, 0.0)
 }
 
 impl ScoreContext {
@@ -415,7 +563,8 @@ impl ScoreContext {
         let song_pair = format!("{}\x1f{}", c.normalized_title, c.normalized_artist);
         let song_aff = self.song_aff.get(&song_pair).copied().unwrap_or(0.0);
 
-        let (popularity, freshness, skip_rate, dislike_rate) = match self.catalog.get(&c.song_key) {
+        let st = self.catalog.get(&c.song_key);
+        let (popularity, freshness, skip_rate, dislike_rate) = match st {
             Some(st) => {
                 let hot = (st.hot_score / 100.0).clamp(0.0, 1.0);
                 let plays = st.play.max(0) as f64;
@@ -439,7 +588,10 @@ impl ScoreContext {
             None => (0.0, 0.2, 0.0, 0.0),
         };
 
-        let reason = self
+        let (freshness_v2, new_strength) = release_freshness(c, st, self.now_ts);
+        let new_release_aff = (new_strength * artist_aff).clamp(0.0, 1.0);
+
+        let base_reason = self
             .strategy_reason
             .get(&c.strategy_id)
             .cloned()
@@ -449,6 +601,11 @@ impl ScoreContext {
                 (_, true) => "根据你常听的歌手".to_string(),
                 _ => "为你推荐".to_string(),
             });
+        let reason = if new_release_aff >= 0.28 && !c.artist.is_empty() {
+            format!("你喜欢的歌手 {} 有新歌", clip_chars(c.artist.trim(), 30))
+        } else {
+            base_reason
+        };
 
         Some(BaseParts {
             candidate: c.clone(),
@@ -459,6 +616,8 @@ impl ScoreContext {
             song_aff,
             popularity,
             freshness,
+            freshness_v2,
+            new_release_aff,
             skip_rate,
             dislike_rate,
         })
@@ -836,7 +995,7 @@ mod tests {
     fn excluded_song_is_filtered_and_duplicates_merged() {
         let profile = sample_profile();
         let algo = sample_algo();
-        let ctx = build_context(&profile, &algo, HashMap::new());
+        let ctx = build_context(&profile, &algo, HashMap::new(), 1_700_000_000);
         let candidates = vec![
             cand("晴天", "周杰伦", "kg", 0, "artist_explore"),
             cand("七里香", "周杰伦", "kg", 0, "artist_explore"),
@@ -867,7 +1026,7 @@ mod tests {
             a.song_key.clone(),
             CatalogStat { hot_score: 80.0, play: 40, finish: 32, favorite: 8, age_days: 3, expose: 50, click: 20, ..Default::default() },
         );
-        let ctx = build_context(&profile, &algo, catalog);
+        let ctx = build_context(&profile, &algo, catalog, 1_700_000_000);
         let (selected, _, _) = rank_candidates(vec![b.clone(), a.clone()], &ctx, 10);
         assert_eq!(selected[0].candidate.song_key, a.song_key);
         assert!(selected[0].score > selected[1].score);
@@ -877,7 +1036,7 @@ mod tests {
     fn artist_cap_enforced_in_first_pass() {
         let profile = DailyProfile::default();
         let algo = sample_algo();
-        let ctx = build_context(&profile, &algo, HashMap::new());
+        let ctx = build_context(&profile, &algo, HashMap::new(), 1_700_000_000);
         let mut candidates = Vec::new();
         for i in 0..8 {
             candidates.push(cand(&format!("周杰伦歌曲{i}"), "周杰伦", "kg", i, "artist_explore"));
@@ -895,7 +1054,7 @@ mod tests {
     fn artist_cap_relaxes_when_pool_is_small() {
         let profile = DailyProfile::default();
         let algo = sample_algo();
-        let ctx = build_context(&profile, &algo, HashMap::new());
+        let ctx = build_context(&profile, &algo, HashMap::new(), 1_700_000_000);
         let candidates: Vec<Candidate> = (0..6)
             .map(|i| cand(&format!("歌曲{i}"), "同一歌手", "kg", i, "artist_explore"))
             .collect();
@@ -912,8 +1071,8 @@ mod tests {
                 .map(|i| cand(&format!("同名歌曲{i}"), "同一歌手", "kg", 1, "artist_explore"))
                 .collect::<Vec<_>>()
         };
-        let ctx1 = build_context(&profile, &algo, HashMap::new());
-        let ctx2 = build_context(&profile, &algo, HashMap::new());
+        let ctx1 = build_context(&profile, &algo, HashMap::new(), 1_700_000_000);
+        let ctx2 = build_context(&profile, &algo, HashMap::new(), 1_700_000_000);
         let (s1, _, _) = rank_candidates(make(), &ctx1, 10);
         let (s2, _, _) = rank_candidates(make(), &ctx2, 10);
         let k1: Vec<&str> = s1.iter().map(|i| i.candidate.song_key.as_str()).collect();

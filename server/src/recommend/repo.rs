@@ -85,7 +85,7 @@ pub async fn load_daily_profile(pool: &MySqlPool, ciyuanxi_id: &str) -> DailyPro
             if singer.is_empty() { None } else { Some((singer, c)) }
         })
         .collect();
-    let top_artists = merge_artist_scores(&top_artists, &like_artists);
+    let mut top_artists = merge_artist_scores(&top_artists, &like_artists);
 
     let like_song_rows = sqlx::query(
         "SELECT song_name, singer, COUNT(*) AS c FROM daily_like \
@@ -107,7 +107,55 @@ pub async fn load_daily_profile(pool: &MySqlPool, ciyuanxi_id: &str) -> DailyPro
             if name.is_empty() { None } else { Some((name, singer, c)) }
         })
         .collect();
-    let top_songs = merge_song_scores(&top_songs, &like_songs);
+    let mut top_songs = merge_song_scores(&top_songs, &like_songs);
+
+    // 收藏快照（favorites.json，user_sync_files）：与播放/日推喜欢合并进口味画像。
+    // 收藏歌手权重：每歌手每首收藏 +2（单歌手上限 +8），收藏歌曲 +2。
+    if let Ok(snap) = crate::storage::sync_store::read_snapshot(pool, ciyuanxi_id, "favorites.json").await {
+        if let Some(arr) = snap.get("favorites").and_then(|v| v.as_array()) {
+            let mut fav_artists: HashMap<String, i64> = HashMap::new();
+            let mut fav_songs: Vec<(String, String, i64)> = Vec::new();
+            let mut seen_songs: HashSet<(String, String)> = HashSet::new();
+            for f in arr {
+                let title = f
+                    .get("name")
+                    .or_else(|| f.get("title"))
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                let artist = f
+                    .get("artist")
+                    .or_else(|| f.get("singer"))
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if title.is_empty() {
+                    continue;
+                }
+                if !artist.is_empty() {
+                    *fav_artists.entry(artist.clone()).or_insert(0) += 1;
+                }
+                let key = (title.to_lowercase(), artist.to_lowercase());
+                if seen_songs.insert(key) {
+                    fav_songs.push((title, artist, 2));
+                }
+            }
+            if !fav_artists.is_empty() {
+                let fav_artist_scores: Vec<(String, i64)> = fav_artists
+                    .into_iter()
+                    .map(|(a, c)| (a, (c.min(4)) * 2))
+                    .collect();
+                top_artists = merge_artist_scores(&top_artists, &fav_artist_scores);
+                top_artists.truncate(20);
+            }
+            if !fav_songs.is_empty() {
+                top_songs = merge_song_scores(&top_songs, &fav_songs);
+                top_songs.truncate(20);
+            }
+        }
+    }
 
     let overview = sqlx::query(
         "SELECT COUNT(*) AS total, COUNT(DISTINCT DATE(played_at)) AS days FROM play_history \
@@ -221,7 +269,7 @@ pub async fn load_catalog_stats(pool: &MySqlPool, song_keys: &[String]) -> HashM
     for chunk in unique.chunks(200) {
         let mut qb: QueryBuilder<MySql> = QueryBuilder::new(
             "SELECT song_key, hot_score, expose_count, click_count, play_count, finish_count, \
-             skip_count, favorite_count, dislike_count, \
+             skip_count, favorite_count, dislike_count, release_at, \
              TIMESTAMPDIFF(DAY, first_seen_at, NOW() + INTERVAL 8 HOUR) AS age_days \
              FROM song_catalog WHERE song_key IN (",
         );
@@ -250,6 +298,7 @@ pub async fn load_catalog_stats(pool: &MySqlPool, song_keys: &[String]) -> HashM
                     favorite: r.try_get::<i64, _>("favorite_count").unwrap_or(0),
                     dislike: r.try_get::<i64, _>("dislike_count").unwrap_or(0),
                     age_days: r.try_get::<i64, _>("age_days").unwrap_or(0),
+                    release_at: r.try_get::<i64, _>("release_at").unwrap_or(0),
                 },
             );
         }
@@ -306,7 +355,7 @@ pub async fn upsert_catalog(pool: &MySqlPool, candidates: &[Candidate]) {
     for chunk in list.chunks(50) {
         let mut qb: QueryBuilder<MySql> = QueryBuilder::new(
             "INSERT INTO song_catalog (song_key, title, artist, normalized_title, normalized_artist, \
-             album, duration_ms, cover_url, first_source, last_source, last_source_id, first_seen_at, last_seen_at) ",
+             album, duration_ms, cover_url, first_source, last_source, last_source_id, release_at, first_seen_at, last_seen_at) ",
         );
         qb.push_values(chunk, |mut b, c| {
             b.push_bind(&c.song_key)
@@ -320,6 +369,7 @@ pub async fn upsert_catalog(pool: &MySqlPool, candidates: &[Candidate]) {
                 .push_bind(&c.source)
                 .push_bind(&c.source)
                 .push_bind(&c.source_id)
+                .push_bind(c.release_at)
                 .push("NOW() + INTERVAL 8 HOUR")
                 .push("NOW() + INTERVAL 8 HOUR");
         });
@@ -332,6 +382,7 @@ pub async fn upsert_catalog(pool: &MySqlPool, candidates: &[Candidate]) {
              cover_url = IF(VALUES(cover_url) <> '', VALUES(cover_url), cover_url), \
              last_source = IF(VALUES(last_source) <> '', VALUES(last_source), last_source), \
              last_source_id = IF(VALUES(last_source_id) <> '', VALUES(last_source_id), last_source_id), \
+             release_at = IF(VALUES(release_at) > 0, VALUES(release_at), release_at), \
              last_seen_at = NOW() + INTERVAL 8 HOUR",
         );
         let _ = qb.build().execute(pool).await;
@@ -645,7 +696,84 @@ pub async fn load_engine_raw(pool: &MySqlPool) -> crate::recommend::engine::RawE
         })
         .collect();
 
-    RawEngineInput { plays, events, likes, dislikes, now_ts }
+    // 收藏快照：按启用用户逐个经 sync_store 读取 favorites.json（含旧文件懒迁移语义）
+    let fav_users = sqlx::query_scalar::<_, String>(
+        "SELECT ciyuanxi_id FROM app_users WHERE status = 1 AND ciyuanxi_id <> ''",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    let mut favorites: Vec<RawUserSongRow> = Vec::new();
+    for uid in fav_users {
+        if let Ok(snap) =
+            crate::storage::sync_store::read_snapshot(pool, &uid, "favorites.json").await
+        {
+            if let Some(arr) = snap.get("favorites").and_then(|v| v.as_array()) {
+                for f in arr {
+                    let title = f
+                        .get("name")
+                        .or_else(|| f.get("title"))
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    let artist = f
+                        .get("artist")
+                        .or_else(|| f.get("singer"))
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    if !title.is_empty() {
+                        favorites.push(RawUserSongRow {
+                            user: uid.clone(),
+                            title,
+                            artist,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    // 歌曲目录（含未播放过的新歌，供 artist_release 新歌召回与真实发行时间新鲜度）
+    let cat_rows = sqlx::query(
+        "SELECT song_key, title, artist, release_at, \
+         CAST(UNIX_TIMESTAMP(first_seen_at) AS SIGNED) AS first_seen_ts, hot_score \
+         FROM song_catalog",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    let catalog: Vec<crate::recommend::engine::RawCatalogItem> = cat_rows
+        .into_iter()
+        .filter_map(|r| {
+            let song_key: String = r.try_get("song_key").unwrap_or_default();
+            let title: String = r.try_get("title").unwrap_or_default();
+            if song_key.is_empty() || title.trim().is_empty() {
+                None
+            } else {
+                Some(crate::recommend::engine::RawCatalogItem {
+                    song_key,
+                    title,
+                    artist: r.try_get("artist").unwrap_or_default(),
+                    release_at: r.try_get("release_at").unwrap_or(0),
+                    first_seen_ts: r.try_get("first_seen_ts").unwrap_or(0),
+                    hot_score: r.try_get("hot_score").unwrap_or(0.0),
+                })
+            }
+        })
+        .collect();
+
+    RawEngineInput {
+        plays,
+        events,
+        likes,
+        dislikes,
+        favorites,
+        catalog,
+        now_ts,
+    }
 }
 
 pub async fn save_precomputed_tables(

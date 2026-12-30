@@ -293,7 +293,11 @@ pub async fn score_daily_recommend(
 
     let song_keys: Vec<String> = cmd.candidates.iter().map(|c| c.song_key.clone()).collect();
     let catalog = repo::load_catalog_stats(pool, &song_keys).await;
-    let score_ctx = domain::build_context(&profile, &algo, catalog);
+    let now_ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let score_ctx = domain::build_context(&profile, &algo, catalog, now_ts);
     let (selected, excluded, duplicates) = if use_treatment {
         engine::rank_treatment(cmd.candidates.clone(), &score_ctx, &snap, ciyuanxi_id, cmd.limit)
     } else {

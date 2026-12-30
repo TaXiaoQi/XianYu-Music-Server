@@ -87,3 +87,13 @@
 - 代码回滚：`git revert` 本次提交并重新编译部署；
 - 运行时快速降级：设置环境变量 `REC_TREATMENT_PCT=0` 重启（所有用户走原 v1 规则）；
 - 首尔备份：`/opt/xianyu-music/server/src.bak.recv2_20261230_154218`、`target/release/server.bak.recv2_*`。
+
+## 7. v2.1「歌手新歌 + 收藏画像 + 真实发行时间」（2026-12-30 上线）
+
+- **收藏画像**：`repo::load_daily_profile` 通过 `storage::sync_store::read_snapshot(..., "favorites.json")` 读取收藏快照（字段兼容 name/title、artist/singer），按收藏歌手合并进 Top 歌手（每歌手每首 +2，上限 +8）与收藏歌曲（+2）进 Top 歌曲；离线引擎 `input.favorites` 以权重 4 计入歌手/歌曲计数与训练正样本。
+- **`artist_release` 专属策略与召回**：`get_daily_recommend` 下发新增第 4 个策略 `{id: "artist_release", type: "keyword_search", weight: 0.22, queries: ["歌手 新歌", ...≤4], reason: "你喜欢的歌手发新歌了"}`（老客户端遍历全部策略，零升级自动执行）；预计算池新增 `recall_type = "artist_release"`（候选来自 song_catalog 真实发行 ≤30 天或首次入库 ≤7 天，剔除已听/已收藏/不喜欢曲目，取 Top 10 偏好歌手 + 收藏歌手覆盖，每用户 ≤16 条），打分策略理由为“你喜欢的歌手 X 的新歌”。
+- **真实发行时间 `release_ts`**：候选可选 JSON 字段 `release_ts`（秒/毫秒/日期字符串/年份），服务端解析兼容 `publishTime/releaseDate/date/year`；落 `song_catalog.release_at`（schema ensure_column 自动补列，冲突时只由非 0 值覆盖），后续请求/旧客户端不带字段时仍能从目录恢复发行时间。三端客户端从插件原始结果提取有效发行时间时附带该字段（取不到则不发送，向后兼容）。
+- **假新鲜修正**：在线 v2 `freshness_v2` 与离线 `freshness_of` 优先用真实发行时间（≤14d 1.0 / ≤30d 0.7 / ≤90d 0.25）；缺失时只用 `song_catalog.first_seen_at` 首次入库年龄兜底（≤7d 新歌强度 0.5），**不再用 play_history 最近播放时间把老歌当新歌**。规则 v1 对照组完全不变。
+- **冷启动保护分与推荐理由**：v2 规则分增加 `+0.18 × 新歌亲和度`（新歌强度 × 歌手亲密度），解决无播放历史的新歌因 popularity=0 被老热歌挤掉的问题；新歌亲和度 ≥0.28 时返回理由“你喜欢的歌手 {歌手} 有新歌”。曝光疲劳惩罚沿用（曝光未互动降权）。
+- **分层**：domain 纯解析与 release_freshness；repo 读写收藏与 release_at；engine 纯召回与打分；service 组装时间上下文与调度。未新增 SQL 依赖到算法模块。
+- **验证**：`cargo check` 0 警告、`cargo test` **171 passed / 0 failed**；桌面 typecheck 0 错误 + vitest 16 过；Mobile/Watch analyze 0 issue 且测试与架构门禁通过。首尔实测 9/9 通过：`artist_release` 策略下发（周杰伦/王菲/孙燕姿/林俊杰 新歌）、池 228 条 artist_release 召回、喜欢歌手新歌 rank=1（score 0.5487，理由“你喜欢的歌手 林俊杰 有新歌”）排老歌前（rank=3）、`release_at` 落库后二轮无 release_ts 请求依然识别为新歌。测试 token/测试歌曲已清零清理。

@@ -17,6 +17,20 @@ pub fn build_snapshot(input: RawEngineInput) -> EngineSnapshot {
     let mut artist_display: HashMap<String, String> = HashMap::new();
     let mut user_artist_counts: HashMap<String, HashMap<String, u32>> = HashMap::new();
 
+    // 目录条目先入 items（含用户没听过的新歌）：仅用于目录新鲜度/新歌召回，plays/listeners 为 0
+    let mut catalog_info: HashMap<String, RawCatalogItem> = HashMap::new();
+    for c in &input.catalog {
+        if c.song_key.is_empty() || c.title.trim().is_empty() {
+            continue;
+        }
+        catalog_info.insert(c.song_key.clone(), c.clone());
+        items.entry(c.song_key.clone()).or_insert_with(|| ItemStat {
+            title: domain::clip_chars(c.title.trim(), 200),
+            artist: domain::clip_chars(c.artist.trim(), 200),
+            ..Default::default()
+        });
+    }
+
     for r in &input.plays {
         if r.user.is_empty() || r.title.trim().is_empty() {
             continue;
@@ -88,6 +102,88 @@ pub fn build_snapshot(input: RawEngineInput) -> EngineSnapshot {
             ..Default::default()
         });
     }
+
+    // 收藏（favorites.json 快照）：独立于 daily_like，按 FAVORITE_WEIGHT 计入用户歌曲/歌手口味，
+    // 并记录收藏歌手集合以确保「喜欢的歌手发新歌」召回覆盖到只收藏少播的歌手。
+    let mut favorite_artists: HashMap<String, HashSet<String>> = HashMap::new();
+    for f in &input.favorites {
+        if f.title.trim().is_empty() {
+            continue;
+        }
+        let nt = domain::normalize_text(&f.title);
+        if nt.is_empty() {
+            continue;
+        }
+        let sk = song_key_of(&f.title, &f.artist);
+        let na = domain::normalize_text(&f.artist);
+        *user_song_counts
+            .entry(f.user.clone())
+            .or_default()
+            .entry(sk.clone())
+            .or_insert(0) += FAVORITE_WEIGHT;
+        if !na.is_empty() {
+            *user_artist_counts
+                .entry(f.user.clone())
+                .or_default()
+                .entry(na.clone())
+                .or_insert(0) += FAVORITE_WEIGHT;
+            favorite_artists
+                .entry(f.user.clone())
+                .or_default()
+                .insert(na.clone());
+            artist_display
+                .entry(na)
+                .or_insert_with(|| domain::clip_chars(f.artist.trim(), 200));
+        }
+        items.entry(sk).or_insert_with(|| ItemStat {
+            title: domain::clip_chars(f.title.trim(), 200),
+            artist: domain::clip_chars(f.artist.trim(), 200),
+            plays: 1,
+            ..Default::default()
+        });
+    }
+
+    // 纯函数：歌曲新鲜度（优先真实发行时间，缺失时仅用目录首次入库年龄兜底；
+    // 不再使用 play_history.latest_ts，避免把“最近有人听过的老歌”当新歌）。
+    let freshness_of = |sk: &str| -> (f64, f64) {
+        if let Some(c) = catalog_info.get(sk) {
+            let rel = c.release_at;
+            let sane = rel > 0 && rel >= now - 20 * 365 * day && rel <= now + 7 * day;
+            if sane {
+                let age = (now - rel).max(0) as f64 / day as f64;
+                let fresh = if age <= 14.0 {
+                    1.0
+                } else if age <= 30.0 {
+                    0.7
+                } else if age <= 90.0 {
+                    0.25
+                } else {
+                    0.0
+                };
+                let strength = if age <= 14.0 {
+                    1.0
+                } else if age <= 30.0 {
+                    0.6
+                } else {
+                    0.0
+                };
+                return (fresh, strength);
+            }
+            let age = (now - c.first_seen_ts).max(0) as f64 / day as f64;
+            let fresh = if age <= 14.0 {
+                0.8
+            } else if age <= 30.0 {
+                0.5
+            } else if age <= 90.0 {
+                0.15
+            } else {
+                0.0
+            };
+            let strength = if age <= 7.0 { 0.5 } else { 0.0 };
+            return (fresh, strength);
+        }
+        (0.0, 0.0)
+    };
 
     // 听众数（每首歌有多少独立用户听过）
     for map in user_song_counts.values() {
@@ -342,20 +438,48 @@ pub fn build_snapshot(input: RawEngineInput) -> EngineSnapshot {
     popular_songs.truncate(400);
     let mut fresh_songs: Vec<String> = items
         .iter()
-        .filter(|(_, st)| st.latest_ts >= win7_ts)
+        .filter(|(k, _)| freshness_of(k).0 >= 0.5)
         .map(|(k, _)| k.clone())
         .collect();
     fresh_songs.sort_by(|a, b| {
-        let ta = items.get(a).map(|s| s.latest_ts).unwrap_or(0);
-        let tb = items.get(b).map(|s| s.latest_ts).unwrap_or(0);
-        tb.cmp(&ta).then_with(|| {
-            raw_pop
-                .get(b)
-                .partial_cmp(&raw_pop.get(a))
-                .unwrap_or(std::cmp::Ordering::Equal)
-        })
+        let fa = freshness_of(a).0;
+        let fb = freshness_of(b).0;
+        fb.partial_cmp(&fa)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| {
+                raw_pop
+                    .get(b)
+                    .partial_cmp(&raw_pop.get(a))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
     });
     fresh_songs.truncate(120);
+
+    // 近期新歌按歌手分组（喜欢的歌手发新歌召回）
+    let mut release_index: HashMap<String, Vec<RawCatalogItem>> = HashMap::new();
+    for c in &input.catalog {
+        if c.title.trim().is_empty() {
+            continue;
+        }
+        let na = domain::normalize_text(&c.artist);
+        if na.is_empty() || freshness_of(&c.song_key).1 <= 0.0 {
+            continue;
+        }
+        release_index.entry(na).or_default().push(c.clone());
+    }
+    for v in release_index.values_mut() {
+        v.sort_by(|a, b| {
+            let sa = freshness_of(&a.song_key).1;
+            let sb = freshness_of(&b.song_key).1;
+            sb.partial_cmp(&sa)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| {
+                    b.hot_score
+                        .partial_cmp(&a.hot_score)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+        });
+    }
 
     // 每用户预计算候选池与 CF 分数
     let mut users: HashMap<String, UserPrecompute> = HashMap::new();
@@ -418,17 +542,7 @@ pub fn build_snapshot(input: RawEngineInput) -> EngineSnapshot {
             .map(|(k, v)| (k.clone(), (v / max_a).clamp(0.0, 1.0)))
             .collect();
 
-        let fresh_norm = |sk: &str| {
-            let ts = items.get(sk).map(|s| s.latest_ts).unwrap_or(0);
-            let age_days = ((now - ts).max(0)) as f64 / day as f64;
-            if age_days <= 7.0 {
-                1.0
-            } else if age_days <= 21.0 {
-                0.5
-            } else {
-                0.0
-            }
-        };
+        let fresh_norm = |sk: &str| freshness_of(sk).0;
 
         // (score, recall, reason, is_new_to_user)
         let mut acc: HashMap<String, (f32, &'static str, String, bool)> = HashMap::new();
@@ -485,6 +599,61 @@ pub fn build_snapshot(input: RawEngineInput) -> EngineSnapshot {
             }
             let s = (0.45 * fresh_norm(sk) as f32 + 0.35 * pop_norm(sk) as f32).clamp(0.0, 0.85);
             acc.insert(sk.clone(), (s, "fresh", "新鲜发现".to_string(), true));
+        }
+
+        // 6) 喜欢的歌手发新歌（artist_release 专属召回）：
+        // 偏好歌手来自「收藏歌手 + Top 常听歌手」合并，候选来自 catalog 近期发行/首次入库作品，
+        // 排除已听、已收藏、点过不喜欢的曲目；冷启动高分保证进入每用户池前部。
+        let mut artist_pref: HashMap<String, f32> = user_top_artists
+            .get(user)
+            .map(|list| {
+                list.iter()
+                    .take(ARTIST_RELEASE_TOP_ARTISTS)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Some(fav) = favorite_artists.get(user) {
+            for na in fav {
+                if let Some((_, aff)) = user_top_artists
+                    .get(user)
+                    .and_then(|list| list.iter().find(|(k, _)| k == na))
+                {
+                    artist_pref.insert(na.clone(), *aff);
+                } else {
+                    artist_pref.entry(na.clone()).or_insert(0.6);
+                }
+            }
+        }
+        let mut release_hits: Vec<(String, f32, String)> = Vec::new();
+        for (an, aff) in &artist_pref {
+            if let Some(list) = release_index.get(an) {
+                for c in list.iter().take(3) {
+                    let sk = &c.song_key;
+                    if dislikes.contains(sk) || known.contains(sk) {
+                        continue;
+                    }
+                    let (_, strength) = freshness_of(sk);
+                    let s =
+                        (0.55 * aff + 0.30 * strength as f32 + 0.15 * pop_norm(sk) as f32 + 0.30)
+                            .clamp(0.0, 0.99);
+                    let reason = format!(
+                        "你喜欢的歌手 {} 的新歌",
+                        domain::clip_chars(c.artist.trim(), 30)
+                    );
+                    release_hits.push((sk.clone(), s, reason));
+                }
+            }
+        }
+        release_hits.sort_by(|a, b| {
+            b.1.partial_cmp(&a.1)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        release_hits.truncate(ARTIST_RELEASE_POOL_MAX);
+        for (sk, s, reason) in release_hits {
+            // 专属召回覆盖同名低优先级条目（不复用 popular/fresh 泛化理由）
+            acc.insert(sk, (s, "artist_release", reason, true));
         }
 
         let mut pool_list: Vec<(String, f32, &'static str, String, bool)> = acc
@@ -572,6 +741,18 @@ pub fn build_snapshot(input: RawEngineInput) -> EngineSnapshot {
             .entry(l.user.clone())
             .or_default()
             .insert(sk, (1.0, 6.0));
+    }
+    for f in &input.favorites {
+        if f.title.trim().is_empty() {
+            continue;
+        }
+        let sk = song_key_of(&f.title, &f.artist);
+        let e = user_pos
+            .entry(f.user.clone())
+            .or_default()
+            .entry(sk)
+            .or_insert((1.0, 0.0));
+        e.1 = e.1.max(4.0);
     }
     for d in &input.dislikes {
         let sk = song_key_of(&d.title, &d.artist);
@@ -663,16 +844,7 @@ pub fn build_snapshot(input: RawEngineInput) -> EngineSnapshot {
             .copied()
             .unwrap_or(0.0) as f64;
         let fat = up.and_then(|u| u.fatigue.get(sk)).copied().unwrap_or(0) as f64 / 3.0;
-        let age_days = st
-            .map(|s| ((now - s.latest_ts).max(0)) as f64 / day as f64)
-            .unwrap_or(90.0);
-        let fresh = if age_days <= 14.0 {
-            1.0
-        } else if age_days <= 30.0 {
-            0.4
-        } else {
-            0.0
-        };
+        let fresh = freshness_of(sk).0;
         let (skips, exps) = global_skip.get(sk).copied().unwrap_or((0, 0));
         let skip_rate = if exps > 0 {
             (skips as f64 / exps as f64).min(1.0)

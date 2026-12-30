@@ -94,7 +94,7 @@ pub fn rank_treatment(
             .min(3) as f64;
         let fat_norm = fat_raw / 3.0;
         let x = feature_vec(&bp, cf_item, cf_artist, fat_norm);
-        let r2 = rule_v2_score(&x);
+        let r2 = rule_v2_score(&x, bp.new_release_aff);
         let score = if model.alpha > 0.0 {
             (model.alpha * sigmoid(dot(&model.weights, &x)) + (1.0 - model.alpha) * r2)
                 .clamp(0.0, 1.0)
@@ -391,6 +391,53 @@ pub fn expand_algorithm_queries(
             }
         }
 
+        // ── 喜欢的歌手发新歌专属召回词：优先取预计算池的 artist_release，其次用户 Top 歌手 ──
+        let mut release_queries: Vec<String> = Vec::new();
+        if let Some(u) = snap.users.get(ciyuanxi_id) {
+            for p in &u.pool {
+                if release_queries.len() >= ARTIST_RELEASE_QUERY_MAX {
+                    break;
+                }
+                if p.recall != "artist_release" {
+                    continue;
+                }
+                let artist_raw = p.artist.trim();
+                if artist_raw.is_empty() {
+                    continue;
+                }
+                let q = format!("{} 新歌", domain::clip_chars(artist_raw, 40));
+                if existing_queries.contains(&q) {
+                    continue;
+                }
+                existing_queries.insert(q.clone());
+                release_queries.push(q);
+            }
+        }
+        if release_queries.len() < ARTIST_RELEASE_QUERY_MAX {
+            if let Some(tops) = snap.cooc.user_top_artists.get(ciyuanxi_id) {
+                for (na, _) in tops.iter().take(ARTIST_RELEASE_TOP_ARTISTS) {
+                    if release_queries.len() >= ARTIST_RELEASE_QUERY_MAX {
+                        break;
+                    }
+                    let disp = snap
+                        .cooc
+                        .artist_display
+                        .get(na)
+                        .cloned()
+                        .unwrap_or_else(|| na.clone());
+                    if disp.trim().is_empty() {
+                        continue;
+                    }
+                    let q = format!("{} 新歌", domain::clip_chars(disp.trim(), 40));
+                    if existing_queries.contains(&q) {
+                        continue;
+                    }
+                    existing_queries.insert(q.clone());
+                    release_queries.push(q);
+                }
+            }
+        }
+
         if let Some(arr) = algo.get_mut("strategies").and_then(|v| v.as_array_mut()) {
             for st in arr.iter_mut() {
                 let id = st
@@ -413,6 +460,22 @@ pub fn expand_algorithm_queries(
                     }
                 }
             }
+            let already = arr
+                .iter()
+                .any(|s| s.get("id").and_then(|v| v.as_str()) == Some("artist_release"));
+            if !already && !release_queries.is_empty() {
+                arr.push(json!({
+                    "id": "artist_release",
+                    "type": "keyword_search",
+                    "weight": ARTIST_RELEASE_STRATEGY_WEIGHT,
+                    "queries": release_queries.clone(),
+                    "reason": "你喜欢的歌手发新歌了",
+                }));
+            }
+        }
+        extra_obj["artist_release_queries"] = json!(release_queries);
+        if snap.built_at > 0 {
+            extra_obj["release_aware"] = json!(true);
         }
     }
     algo["rec_v2"] = extra_obj;
