@@ -97,3 +97,14 @@
 - **冷启动保护分与推荐理由**：v2 规则分增加 `+0.18 × 新歌亲和度`（新歌强度 × 歌手亲密度），解决无播放历史的新歌因 popularity=0 被老热歌挤掉的问题；新歌亲和度 ≥0.28 时返回理由“你喜欢的歌手 {歌手} 有新歌”。曝光疲劳惩罚沿用（曝光未互动降权）。
 - **分层**：domain 纯解析与 release_freshness；repo 读写收藏与 release_at；engine 纯召回与打分；service 组装时间上下文与调度。未新增 SQL 依赖到算法模块。
 - **验证**：`cargo check` 0 警告、`cargo test` **171 passed / 0 failed**；桌面 typecheck 0 错误 + vitest 16 过；Mobile/Watch analyze 0 issue 且测试与架构门禁通过。首尔实测 9/9 通过：`artist_release` 策略下发（周杰伦/王菲/孙燕姿/林俊杰 新歌）、池 228 条 artist_release 召回、喜欢歌手新歌 rank=1（score 0.5487，理由“你喜欢的歌手 林俊杰 有新歌”）排老歌前（rank=3）、`release_at` 落库后二轮无 release_ts 请求依然识别为新歌。测试 token/测试歌曲已清零清理。
+
+## 8. 「猜你喜欢」独立板块后端接口（2026-12-30，前端 UI 后续接入）
+
+- 接口：`POST /api?action=get_guess_like`（签名接口；已加入 `USER_BOUND_ACTIONS`，须携带本人登录 token，越权代他人 `ciyuanxi_id` 返回 401）。
+- 请求：`{ "ciyuanxi_id": "...", "token": "...", "batch": 0, "limit": 15, "exclude": ["song_key", ...] }`
+  - `limit` 默认 15、范围 1~30；`batch` 批次从 0 递增用于“换一批”；`exclude` 最多 300 个已展示 `song_key`，防止重复推荐。
+- 响应：`{ "items": [ { "position", "song_key", "song_name", "singer", "reason", "recall", "score", "source":"guess_like" } ], "total", "batch", "cold_start", "engine_generation" }`
+  - 数据源：日推 v2 预计算候选池（`artist_release` / `cf_item` / `cf_artist` / `fresh` / `popular` 等，带推荐理由），按 用户+日期+歌曲 做 ≤0.08 的确定性口味抖动排序后再按 `batch` 偏移切片（稳定且批次间不重叠）；`exclude` 再过滤已看过的歌。
+  - 新用户/无画像回落服务端热歌·新歌候选池（`cold_start: true`），本用户候选池为空或已全部排除时返回空 `items` 由客户端重置批次。
+- 实现分层：纯排序切片 `engine::pick_guess_like`（`engine/rank.rs` + 单测）→ 编排 `service::get_guess_like` → HTTP 适配 `handlers::recommend::get_guess_like`；不依赖前端改动，随时可由独立板块 UI 接入；不记录每日推荐曝光埋点（独立板块后续如需埋点另设 scene）。
+- 线上验证（首尔 2026-12-30 22:59，8/8 通过）：`limit=8` 返回 8 条且字段完整、首条命中 `artist_release`（“你喜欢的歌手 周杰伦 的新歌”）、`batch=1` 与 `batch=0` 无重叠、`exclude` 生效、代他人请求 401、无画像新用户冷启动 5 条（total=60）、无签名/无 token 403。编译 `cargo check` 0 警告、`cargo test` **172 passed**。

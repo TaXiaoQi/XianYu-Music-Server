@@ -12,7 +12,9 @@ pub(crate) use lr::lcg_next;
 pub use lr::{train_logistic, TrainSample};
 #[cfg(test)]
 pub(crate) use rank::bucket_of;
-pub use rank::{expand_algorithm_queries, in_treatment_bucket, rank_treatment};
+pub use rank::{
+    expand_algorithm_queries, in_treatment_bucket, pick_guess_like, rank_treatment,
+};
 
 fn song_key_of(title: &str, artist: &str) -> String {
     domain::song_key_from_normalized(

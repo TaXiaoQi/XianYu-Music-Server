@@ -53,6 +53,7 @@ const USER_BOUND_ACTIONS: &[&str] = &[
     "get_master_quota_usage",
     // recommend
     "get_daily_recommend",
+    "get_guess_like",
     "score_daily_recommend",
     "report_recommend_events",
     "report_daily_like",

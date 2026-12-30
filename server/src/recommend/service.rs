@@ -2,7 +2,7 @@
 
 use serde_json::{json, Value};
 use sqlx::MySqlPool;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use crate::recommend::engine::EngineSnapshot;
@@ -267,6 +267,81 @@ pub async fn get_daily_algorithm(
 }
 
 // ─── 统一打分 ────────────────────────────────────────────────────
+
+/// 猜你喜欢独立板块：从 v2 预计算池按用户口味稳定排序后做批次切片，
+/// 供独立板块分页/换一批消费；无画像的新用户回落到服务端热歌/新歌候选池。
+pub async fn get_guess_like(
+    pool: &MySqlPool,
+    ciyuanxi_id: &str,
+    limit: usize,
+    batch: u32,
+    exclude: &HashSet<String>,
+) -> Result<Value, RecommendError> {
+    let today = current_date(pool).await.unwrap_or_default();
+    let snap = snapshot();
+    let (items, total, cold_start) = if let Some(user) = snap.users.get(ciyuanxi_id) {
+        let picks = engine::pick_guess_like(&user.pool, ciyuanxi_id, &today, limit, batch, exclude);
+        let items: Vec<Value> = picks
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                json!({
+                    "position": i + 1,
+                    "song_key": p.song_key,
+                    "song_name": p.title,
+                    "singer": p.artist,
+                    "reason": p.reason,
+                    "recall": p.recall,
+                    "score": p.score,
+                    "source": "guess_like",
+                })
+            })
+            .collect();
+        (items, user.pool.len(), false)
+    } else {
+        let candidates = repo::load_pool_candidates(pool).await;
+        let fallback_pool: Vec<engine::PoolItem> = candidates
+            .iter()
+            .map(|c| {
+                let fresh = c.strategy_id == "server_fresh";
+                engine::PoolItem {
+                    song_key: c.song_key.clone(),
+                    title: c.title.clone(),
+                    artist: c.artist.clone(),
+                    score: (0.45 + 0.4 * c.weight) as f32,
+                    recall: if fresh { "fresh" } else { "hot" }.to_string(),
+                    reason: if fresh { "新鲜发现" } else { "热门推荐" }.to_string(),
+                }
+            })
+            .collect();
+        let total = fallback_pool.len();
+        let picks = engine::pick_guess_like(&fallback_pool, ciyuanxi_id, &today, limit, batch, exclude);
+        let items: Vec<Value> = picks
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                json!({
+                    "position": i + 1,
+                    "song_key": p.song_key,
+                    "song_name": p.title,
+                    "singer": p.artist,
+                    "reason": p.reason,
+                    "recall": p.recall,
+                    "score": p.score,
+                    "source": "guess_like",
+                })
+            })
+            .collect();
+        (items, total, true)
+    };
+    Ok(json!({
+        "items": items,
+        "total": total,
+        "batch": batch,
+        "cold_start": cold_start,
+        "engine_generation": snap.generation,
+    }))
+}
 
 pub async fn score_daily_recommend(
     pool: &MySqlPool,

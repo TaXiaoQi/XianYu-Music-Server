@@ -1,6 +1,7 @@
 //! `recommend::engine` 纯函数单元测试。
 
 use super::*;
+use std::collections::HashSet;
 
 #[cfg(test)]
 mod tests {
@@ -246,3 +247,38 @@ mod tests {
         assert_eq!(bp_old.new_release_aff, 0.0);
     }
 }
+
+    #[test]
+    fn guess_like_rotation_exclusion_and_stability() {
+        let mk = |i: usize| PoolItem {
+            song_key: format!("k{i:02}"),
+            title: format!("歌{i}"),
+            artist: "A".into(),
+            score: 0.9 - i as f32 * 0.02,
+            recall: "cf_item".into(),
+            reason: "和你口味相近的听众也在听".into(),
+        };
+        let pool: Vec<PoolItem> = (0..10).map(mk).collect();
+        let empty = HashSet::new();
+        let b0 = pick_guess_like(&pool, "u1", "2026-12-30", 3, 0, &empty);
+        let b0_again = pick_guess_like(&pool, "u1", "2026-12-30", 3, 0, &empty);
+        let b1 = pick_guess_like(&pool, "u1", "2026-12-30", 3, 1, &empty);
+        assert_eq!(b0.len(), 3);
+        assert_eq!(b1.len(), 3);
+        assert_eq!(b0.iter().map(|p| &p.song_key).collect::<Vec<_>>(), b0_again.iter().map(|p| &p.song_key).collect::<Vec<_>>(), "同批次结果必须稳定");
+        let mut seen: HashSet<&str> = HashSet::new();
+        for p in b0.iter().chain(b1.iter()) {
+            assert!(seen.insert(p.song_key.as_str()), "相邻批次不应重复: {}", p.song_key);
+        }
+        let mut ex = HashSet::new();
+        ex.insert("k00".to_string());
+        let filtered = pick_guess_like(&pool, "u1", "2026-12-30", 10, 0, &ex);
+        assert_eq!(filtered.len(), 9);
+        assert!(filtered.iter().all(|p| p.song_key != "k00"));
+        assert!(filtered.iter().all(|p| !p.reason.is_empty()));
+        // 不同用户/日期产生不同顺序（个性化抖动）
+        let other = pick_guess_like(&pool, "u2", "2026-12-30", 10, 0, &empty);
+        let ordered_u1: Vec<_> = filtered.iter().map(|p| p.song_key.clone()).collect();
+        let ordered_u2: Vec<_> = other.iter().map(|p| p.song_key.clone()).collect();
+        assert_ne!(ordered_u1, ordered_u2);
+    }

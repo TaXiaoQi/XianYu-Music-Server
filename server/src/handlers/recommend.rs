@@ -3,6 +3,7 @@
 use axum::response::Response;
 use serde_json::json;
 use sqlx::MySqlPool;
+use std::collections::HashSet;
 
 use crate::shared::helpers::{parse_body, str_of};
 use crate::recommend::domain::{self, ParsedRecommendEvent};
@@ -40,6 +41,44 @@ pub async fn score_daily_recommend(body: &str, ctx: ReqCtx, pool: &MySqlPool) ->
         Ok(result) => ctx.ok("ok", result),
         Err(e) => {
             tracing::error!("score_daily_recommend failed: {e}");
+            ctx.err(500, "服务器错误")
+        }
+    }
+}
+
+/// 猜你喜欢独立板块：独立于每日推荐 30 首的个性歌单流，按 batch 换一批、exclude 去重。
+pub async fn get_guess_like(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Response {
+    let data = parse_body(body);
+    let ciyuanxi_id = str_of(&data, "ciyuanxi_id");
+    if ciyuanxi_id.is_empty() {
+        return ctx.ok("ok", json!({ "items": [], "require_login": true }));
+    }
+    let limit = data
+        .get("limit")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(15)
+        .clamp(1, 30) as usize;
+    let batch = data
+        .get("batch")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0)
+        .min(1_000_000) as u32;
+    let exclude: HashSet<String> = data
+        .get("exclude")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| x.as_str())
+                .map(|s| domain::clip_chars(s.trim(), 64))
+                .filter(|s| !s.is_empty())
+                .take(300)
+                .collect()
+        })
+        .unwrap_or_default();
+    match service::get_guess_like(pool, &ciyuanxi_id, limit, batch, &exclude).await {
+        Ok(result) => ctx.ok("ok", result),
+        Err(e) => {
+            tracing::error!("get_guess_like failed: {e}");
             ctx.err(500, "服务器错误")
         }
     }

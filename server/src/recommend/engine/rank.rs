@@ -481,6 +481,71 @@ pub fn expand_algorithm_queries(
     algo["rec_v2"] = extra_obj;
 }
 
+#[derive(Clone, Debug)]
+pub struct GuessLikePick {
+    pub song_key: String,
+    pub title: String,
+    pub artist: String,
+    pub reason: String,
+    pub recall: String,
+    pub score: f64,
+}
+
+/// 猜你喜欢：在候选池内做确定性小抖动排序（保留高分优先，同时打破死板固定顺序），
+/// 再按批次偏移做无重叠循环切片；配合客户端传入的 exclude 保证换一批不撞车。
+pub fn pick_guess_like(
+    pool: &[PoolItem],
+    ciyuanxi_id: &str,
+    date: &str,
+    limit: usize,
+    batch: u32,
+    exclude: &HashSet<String>,
+) -> Vec<GuessLikePick> {
+    let limit = limit.clamp(1, 30);
+    let mut ranked: Vec<(f64, &PoolItem)> = pool
+        .iter()
+        .filter(|p| !exclude.contains(&p.song_key) && !p.title.trim().is_empty())
+        .map(|p| {
+            let jitter = (fnv_hash_u64(
+                format!("guess|{date}|{ciyuanxi_id}|{}", p.song_key).as_bytes(),
+            ) % 1000) as f64
+                / 1000.0;
+            (p.score as f64 + 0.08 * jitter, p)
+        })
+        .collect();
+    let n = ranked.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    ranked.sort_by(|a, b| {
+        b.0.partial_cmp(&a.0)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.1.song_key.cmp(&b.1.song_key))
+    });
+    let start = (batch as usize)
+        .wrapping_mul(limit)
+        .wrapping_add((batch as usize).wrapping_div(3) * 2)
+        % n;
+    let take = limit.min(n);
+    (0..take)
+        .map(|i| {
+            let p = ranked[(start + i) % n].1;
+            GuessLikePick {
+                song_key: p.song_key.clone(),
+                title: p.title.clone(),
+                artist: p.artist.clone(),
+                reason: if p.reason.trim().is_empty() {
+                    "猜你喜欢".to_string()
+                } else {
+                    p.reason.clone()
+                },
+                recall: p.recall.clone(),
+                score: (p.score as f64 * 10000.0).round() / 10000.0,
+            }
+        })
+        .collect()
+}
+
 pub(crate) fn bucket_of(ciyuanxi_id: &str, treatment_pct: u32) -> bool {
     if treatment_pct >= 100 {
         return true;
