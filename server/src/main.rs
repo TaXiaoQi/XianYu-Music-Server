@@ -221,6 +221,10 @@ async fn main() -> anyhow::Result<()> {
         tokio::spawn(async move {
             recommend::service::maintenance_loop(rec_pool).await;
         });
+        let rec_engine_pool = pool.clone();
+        tokio::spawn(async move {
+            recommend::service::precompute_loop(rec_engine_pool).await;
+        });
     }
 
     axum::serve(

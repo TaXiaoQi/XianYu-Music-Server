@@ -5,5 +5,6 @@
 //! HTTP 适配仅保留在 `handlers::recommend`。
 
 pub mod domain;
+pub mod engine;
 pub mod repo;
 pub mod service;

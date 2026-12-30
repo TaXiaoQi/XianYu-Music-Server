@@ -1276,6 +1276,31 @@ static TABLE_STATEMENTS: &[&str] = &[
             KEY `idx_expires` (`expires_at`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
         // 推荐漏斗日聚合指标（按日期+场景+模型版本），用于效果评估与后续 A/B
+        // 工业级日推 v2：每用户离线预计算候选池（CF 邻居 / 相似歌手 / 热门新鲜 / 重温兜底）
+        "CREATE TABLE IF NOT EXISTS `rec_precomputed_pool` (
+            `ciyuanxi_id` varchar(64) NOT NULL DEFAULT '',
+            `song_key` char(64) NOT NULL DEFAULT '',
+            `title` varchar(200) NOT NULL DEFAULT '',
+            `artist` varchar(200) NOT NULL DEFAULT '',
+            `recall_type` varchar(24) NOT NULL DEFAULT '',
+            `score` double NOT NULL DEFAULT 0,
+            `reason` varchar(128) NOT NULL DEFAULT '',
+            `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            PRIMARY KEY (`ciyuanxi_id`, `song_key`),
+            KEY `idx_score` (`ciyuanxi_id`, `score`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+        // 工业级日推 v2：逻辑回归学习排序模型版本记录（权重 / 样本量 / holdout AUC / 融合权重）
+        "CREATE TABLE IF NOT EXISTS `rec_models` (
+            `id` bigint(20) NOT NULL AUTO_INCREMENT,
+            `model_version` varchar(32) NOT NULL DEFAULT '',
+            `alpha` double NOT NULL DEFAULT 0,
+            `auc` double NOT NULL DEFAULT 0,
+            `samples` int(11) NOT NULL DEFAULT 0,
+            `weights` text NOT NULL,
+            `trained_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (`id`),
+            KEY `idx_model_trained` (`model_version`, `trained_at`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
         "CREATE TABLE IF NOT EXISTS `recommend_metrics_daily` (
             `stat_date` date NOT NULL,
             `scene` varchar(32) NOT NULL DEFAULT 'daily',

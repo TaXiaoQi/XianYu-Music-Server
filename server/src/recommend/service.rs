@@ -10,6 +10,7 @@ use xianyu_core::music::recommend::build_algorithm;
 use crate::recommend::domain::{
     self, DailyProfile, ParsedRecommendEvent, PendingCatalog, ScoreCommand,
 };
+use crate::recommend::engine;
 use crate::recommend::repo;
 
 const ALGO_CACHE_TTL: Duration = Duration::from_secs(600);
@@ -49,6 +50,7 @@ pub struct EventReportOutcome {
 
 struct AlgoCacheEntry {
     date: String,
+    gen: u64,
     algo: Value,
     at: Instant,
 }
@@ -115,7 +117,10 @@ async fn load_profile_cached(pool: &MySqlPool, ciyuanxi_id: &str) -> DailyProfil
 fn algo_cache_get(ciyuanxi_id: &str, date: &str) -> Option<Value> {
     let cache = ALGO_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     let mut guard = cache.lock().ok()?;
-    let expired = |e: &AlgoCacheEntry| e.date != date || e.at.elapsed() > ALGO_CACHE_TTL;
+    let cur_gen = engine::generation();
+    let expired = |e: &AlgoCacheEntry| {
+        e.date != date || e.at.elapsed() > ALGO_CACHE_TTL || e.gen != cur_gen
+    };
     match guard.get(ciyuanxi_id) {
         Some(entry) if !expired(entry) => Some(entry.algo.clone()),
         Some(_) => {
@@ -132,7 +137,7 @@ fn algo_cache_put(ciyuanxi_id: String, date: String, algo: Value) {
         if guard.len() >= ALGO_CACHE_MAX_ENTRIES {
             guard.clear();
         }
-        guard.insert(ciyuanxi_id, AlgoCacheEntry { date, algo, at: Instant::now() });
+        guard.insert(ciyuanxi_id, AlgoCacheEntry { date, gen: engine::generation(), algo, at: Instant::now() });
     }
 }
 
@@ -194,7 +199,7 @@ async fn current_date(pool: &MySqlPool) -> Result<String, RecommendError> {
     Ok(today)
 }
 
-fn build_algo_value(ciyuanxi_id: &str, today: &str, profile: &DailyProfile) -> Value {
+fn build_algo_value(ciyuanxi_id: &str, today: &str, profile: &DailyProfile, snap: &engine::EngineSnapshot) -> Value {
     let algo_dsl = build_algorithm(
         ciyuanxi_id,
         today,
@@ -204,7 +209,14 @@ fn build_algo_value(ciyuanxi_id: &str, today: &str, profile: &DailyProfile) -> V
         profile.active_days,
         profile.exclusions.clone(),
     );
-    serde_json::to_value(&algo_dsl).unwrap_or_else(|_| json!({}))
+    let mut val = serde_json::to_value(&algo_dsl).unwrap_or_else(|_| json!({}));
+    engine::expand_algorithm_queries(&mut val, snap, ciyuanxi_id, profile);
+    val["model_version"] = json!(if snap.built_at > 0 && engine::in_treatment_bucket(ciyuanxi_id) {
+        engine::MODEL_LR_CF
+    } else {
+        domain::MODEL_VERSION
+    });
+    val
 }
 
 // ─── 日推算法下发 ─────────────────────────────────────────────────
@@ -218,7 +230,8 @@ pub async fn get_daily_algorithm(
         return Ok(algo);
     }
     let profile = load_profile_cached(pool, ciyuanxi_id).await;
-    let algo = build_algo_value(ciyuanxi_id, &today, &profile);
+    let snap = engine::snapshot();
+    let algo = build_algo_value(ciyuanxi_id, &today, &profile, &snap);
     algo_cache_put(ciyuanxi_id.to_string(), today, algo.clone());
     Ok(algo)
 }
@@ -231,14 +244,17 @@ pub async fn score_daily_recommend(
     mut cmd: ScoreCommand,
 ) -> Result<Value, RecommendError> {
     let today = current_date(pool).await?;
+    let snap = engine::snapshot();
+    let use_treatment = snap.built_at > 0 && engine::in_treatment_bucket(ciyuanxi_id);
+    let model_version = if use_treatment { engine::MODEL_LR_CF } else { domain::MODEL_VERSION };
     let signature = domain::candidates_signature(&cmd.candidates, cmd.include_pool);
-    let cache_key = format!("{ciyuanxi_id}|{today}|{}|{signature}", cmd.limit);
+    let cache_key = format!("{ciyuanxi_id}|{today}|{model_version}|{}|{}|{signature}", cmd.limit, snap.generation);
     if let Some(cached) = score_cache_get(&cache_key) {
         return Ok(cached);
     }
 
     let profile = load_profile_cached(pool, ciyuanxi_id).await;
-    let algo = build_algo_value(ciyuanxi_id, &today, &profile);
+    let algo = build_algo_value(ciyuanxi_id, &today, &profile, &snap);
 
     if cmd.include_pool {
         let pool_candidates = repo::load_pool_candidates(pool).await;
@@ -248,8 +264,11 @@ pub async fn score_daily_recommend(
     let song_keys: Vec<String> = cmd.candidates.iter().map(|c| c.song_key.clone()).collect();
     let catalog = repo::load_catalog_stats(pool, &song_keys).await;
     let score_ctx = domain::build_context(&profile, &algo, catalog);
-    let (selected, excluded, duplicates) =
-        domain::rank_candidates(cmd.candidates.clone(), &score_ctx, cmd.limit);
+    let (selected, excluded, duplicates) = if use_treatment {
+        engine::rank_treatment(cmd.candidates.clone(), &score_ctx, &snap, ciyuanxi_id, cmd.limit)
+    } else {
+        domain::rank_candidates(cmd.candidates.clone(), &score_ctx, cmd.limit)
+    };
 
     // 候选元数据逐步沉淀到统一目录与来源别名（只保留实际可复用的来源 ID）。
     // 打分结果不依赖落库，放到后台异步执行，不占本次响应关键路径。
@@ -268,9 +287,10 @@ pub async fn score_daily_recommend(
         .collect();
 
     let result = json!({
-        "version": 1,
+        "version": if use_treatment { 2 } else { 1 },
         "date": today,
-        "model_version": domain::MODEL_VERSION,
+        "model_version": model_version,
+        "experiment_bucket": if use_treatment { "treatment" } else { "control" },
         "daily_seed": score_ctx.daily_seed,
         "limit": cmd.limit,
         "total_candidates": total_candidates,
@@ -381,5 +401,51 @@ pub async fn maintenance_loop(pool: MySqlPool) {
     loop {
         run_maintenance_once(&pool).await;
         tokio::time::sleep(Duration::from_secs(1800)).await;
+    }
+}
+
+// ─── 工业级日推引擎：预计算与模型训练循环 ─────────────────────────────────
+
+/// 拉取原始播放/反馈流水 → 单线程纯计算（协同共现 + 用户预计算 + 逻辑回归训练）
+/// → 原子替换内存快照并异步/分批落库（供排查、持久化与跨进程诊断）。
+pub async fn run_precompute_once(pool: &MySqlPool) {
+    let raw = repo::load_engine_raw(pool).await;
+    let built = tokio::task::spawn_blocking(move || engine::build_snapshot(raw)).await;
+    match built {
+        Ok(snap) => {
+            tracing::info!(
+                "recommend v2 precompute built: users={} songs={} pools={} train_pos={} train_neg={} auc={:.4} alpha={:.3} ms={}",
+                snap.stats.users,
+                snap.stats.distinct_songs,
+                snap.stats.pool_items,
+                snap.stats.train_pos,
+                snap.stats.train_neg,
+                snap.stats.auc,
+                snap.stats.alpha,
+                snap.stats.build_ms
+            );
+            engine::publish(snap);
+            let latest = engine::snapshot();
+            if let Err(e) = repo::save_precomputed_tables(pool, &latest).await {
+                tracing::warn!("recommend v2 precomputed persist failed (memory snapshot active): {e}");
+            }
+        }
+        Err(e) => {
+            tracing::error!("recommend v2 precompute join failed: {e}");
+        }
+    }
+}
+
+/// 启动 8 秒后跑首轮，此后默认每 15 分钟（`REC_PRECOMPUTE_INTERVAL_SECS`，限 300~86400 秒）重算一次。
+pub async fn precompute_loop(pool: MySqlPool) {
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    loop {
+        run_precompute_once(&pool).await;
+        let secs = std::env::var("REC_PRECOMPUTE_INTERVAL_SECS")
+            .ok()
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(900)
+            .clamp(300, 86_400);
+        tokio::time::sleep(Duration::from_secs(secs)).await;
     }
 }

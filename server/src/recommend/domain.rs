@@ -374,79 +374,117 @@ fn strategy_fallback_weight(strategy_id: &str) -> Option<f64> {
     }
 }
 
-fn score_one(c: &Candidate, ctx: &ScoreContext) -> Option<ScoredItem> {
-    if is_excluded(c, ctx) {
-        return None;
-    }
+/// 单个候选的原始特征（规则 v1 与 v2 模型/学习排序共用；不含 CF/疲劳等扩展特征）。
+#[derive(Clone, Debug)]
+pub(crate) struct BaseParts {
+    pub candidate: Candidate,
+    pub reason: String,
+    pub strategy_weight: f64,
+    pub source_quality: f64,
+    pub artist_aff: f64,
+    pub song_aff: f64,
+    pub popularity: f64,
+    pub freshness: f64,
+    pub skip_rate: f64,
+    pub dislike_rate: f64,
+}
 
-    let strat = ctx
-        .strategy_weight
-        .get(&c.strategy_id)
-        .copied()
-        .or(strategy_fallback_weight(&c.strategy_id))
-        .or((c.weight > 0.0).then_some(c.weight))
-        .unwrap_or(0.15);
-
-    let rank = c.rank.max(0) as f64;
-    let rank_rel = 1.0 / (1.0 + rank * 0.12);
-    let source_quality = 0.6 * strat + 0.4 * rank_rel;
-
-    let artist_aff = if c.normalized_artist.is_empty() {
-        0.0
-    } else {
-        ctx.artist_aff.get(&c.normalized_artist).copied().unwrap_or(0.0)
-    };
-    let song_pair = format!("{}\x1f{}", c.normalized_title, c.normalized_artist);
-    let song_aff = ctx.song_aff.get(&song_pair).copied().unwrap_or(0.0);
-
-    let (popularity, freshness, penalty) = match ctx.catalog.get(&c.song_key) {
-        Some(st) => {
-            let hot = (st.hot_score / 100.0).clamp(0.0, 1.0);
-            let plays = st.play.max(0) as f64;
-            let finish_rate = (st.finish.max(0) as f64 / st.play.max(1) as f64).clamp(0.0, 1.0);
-            let favorite_rate =
-                (st.favorite.max(0) as f64 / st.play.max(1) as f64).clamp(0.0, 1.0);
-            let engagement = (plays / (plays + 20.0)) * 0.5 + finish_rate * 0.3 + favorite_rate * 0.2;
-            let pop = 0.5 * hot + 0.5 * engagement;
-            let fresh = if st.age_days <= 14 {
-                1.0
-            } else if st.age_days <= 30 {
-                0.4
-            } else {
-                0.0
-            };
-            let exposure_base = st.expose.max(st.click + st.play).max(1) as f64;
-            let skip_rate = (st.skip.max(0) as f64 / exposure_base).clamp(0.0, 1.0);
-            let dislike_rate = (st.dislike.max(0) as f64 / st.play.max(1) as f64).clamp(0.0, 1.0);
-            (pop, fresh, skip_rate * 0.15 + dislike_rate * 0.35)
+impl ScoreContext {
+    pub(crate) fn base_parts(&self, c: &Candidate) -> Option<BaseParts> {
+        if is_excluded(c, self) {
+            return None;
         }
-        None => (0.0, 0.2, 0.0),
-    };
 
-    let score = (0.30 * source_quality
-        + 0.24 * artist_aff
-        + 0.12 * song_aff
-        + 0.16 * popularity
-        + 0.10 * strat
-        + 0.08 * freshness
+        let strat = self
+            .strategy_weight
+            .get(&c.strategy_id)
+            .copied()
+            .or(strategy_fallback_weight(&c.strategy_id))
+            .or((c.weight > 0.0).then_some(c.weight))
+            .unwrap_or(0.15);
+
+        let rank = c.rank.max(0) as f64;
+        let rank_rel = 1.0 / (1.0 + rank * 0.12);
+        let source_quality = 0.6 * strat + 0.4 * rank_rel;
+
+        let artist_aff = if c.normalized_artist.is_empty() {
+            0.0
+        } else {
+            self.artist_aff.get(&c.normalized_artist).copied().unwrap_or(0.0)
+        };
+        let song_pair = format!("{}\x1f{}", c.normalized_title, c.normalized_artist);
+        let song_aff = self.song_aff.get(&song_pair).copied().unwrap_or(0.0);
+
+        let (popularity, freshness, skip_rate, dislike_rate) = match self.catalog.get(&c.song_key) {
+            Some(st) => {
+                let hot = (st.hot_score / 100.0).clamp(0.0, 1.0);
+                let plays = st.play.max(0) as f64;
+                let finish_rate = (st.finish.max(0) as f64 / st.play.max(1) as f64).clamp(0.0, 1.0);
+                let favorite_rate =
+                    (st.favorite.max(0) as f64 / st.play.max(1) as f64).clamp(0.0, 1.0);
+                let engagement = (plays / (plays + 20.0)) * 0.5 + finish_rate * 0.3 + favorite_rate * 0.2;
+                let pop = 0.5 * hot + 0.5 * engagement;
+                let fresh = if st.age_days <= 14 {
+                    1.0
+                } else if st.age_days <= 30 {
+                    0.4
+                } else {
+                    0.0
+                };
+                let exposure_base = st.expose.max(st.click + st.play).max(1) as f64;
+                let skip_rate = (st.skip.max(0) as f64 / exposure_base).clamp(0.0, 1.0);
+                let dislike_rate = (st.dislike.max(0) as f64 / st.play.max(1) as f64).clamp(0.0, 1.0);
+                (pop, fresh, skip_rate, dislike_rate)
+            }
+            None => (0.0, 0.2, 0.0, 0.0),
+        };
+
+        let reason = self
+            .strategy_reason
+            .get(&c.strategy_id)
+            .cloned()
+            .unwrap_or_else(|| match (c.strategy_id.as_str(), artist_aff >= 0.6) {
+                ("server_pool", _) => "近期热门推荐".to_string(),
+                ("server_fresh", _) => "新鲜发现".to_string(),
+                (_, true) => "根据你常听的歌手".to_string(),
+                _ => "为你推荐".to_string(),
+            });
+
+        Some(BaseParts {
+            candidate: c.clone(),
+            reason,
+            strategy_weight: strat,
+            source_quality,
+            artist_aff,
+            song_aff,
+            popularity,
+            freshness,
+            skip_rate,
+            dislike_rate,
+        })
+    }
+}
+
+/// 原规则 v1 打分（保持历史权重完全不变，作为 A/B 对照组基线）。
+pub(crate) fn legacy_score_from_parts(p: &BaseParts) -> f64 {
+    let penalty = p.skip_rate * 0.15 + p.dislike_rate * 0.35;
+    (0.30 * p.source_quality
+        + 0.24 * p.artist_aff
+        + 0.12 * p.song_aff
+        + 0.16 * p.popularity
+        + 0.10 * p.strategy_weight
+        + 0.08 * p.freshness
         - penalty)
-        .clamp(0.0, 1.0);
+        .clamp(0.0, 1.0)
+}
 
-    let reason = ctx
-        .strategy_reason
-        .get(&c.strategy_id)
-        .cloned()
-        .unwrap_or_else(|| match (c.strategy_id.as_str(), artist_aff >= 0.6) {
-            ("server_pool", _) => "近期热门推荐".to_string(),
-            ("server_fresh", _) => "新鲜发现".to_string(),
-            (_, true) => "根据你常听的歌手".to_string(),
-            _ => "为你推荐".to_string(),
-        });
-
+fn score_one(c: &Candidate, ctx: &ScoreContext) -> Option<ScoredItem> {
+    let p = ctx.base_parts(c)?;
+    let score = legacy_score_from_parts(&p);
     Some(ScoredItem {
-        candidate: c.clone(),
+        candidate: p.candidate,
         score,
-        reason,
+        reason: p.reason,
     })
 }
 

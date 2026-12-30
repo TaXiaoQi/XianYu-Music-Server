@@ -558,3 +558,156 @@ pub async fn prune_candidate_pool(pool: &MySqlPool) {
     .execute(pool)
     .await;
 }
+
+// ─── 工业级日推引擎：离线训练与预计算的原始输入加载 / 结果落库 ──────────────
+
+pub async fn load_engine_raw(pool: &MySqlPool) -> crate::recommend::engine::RawEngineInput {
+    use crate::recommend::engine::{RawEngineInput, RawEventRow, RawPlayRow, RawUserSongRow};
+
+    let now_ts: i64 = sqlx::query_scalar("SELECT CAST(UNIX_TIMESTAMP() AS SIGNED)")
+        .fetch_one(pool)
+        .await
+        .unwrap_or(0);
+
+    let play_rows = sqlx::query(
+        "SELECT ciyuanxi_id, song_name, singer, CAST(UNIX_TIMESTAMP(played_at) AS SIGNED) AS ts \
+         FROM play_history \
+         WHERE played_at >= (NOW() + INTERVAL 8 HOUR) - INTERVAL 90 DAY",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    let plays: Vec<RawPlayRow> = play_rows
+        .into_iter()
+        .filter_map(|r| {
+            let user: String = r.try_get("ciyuanxi_id").unwrap_or_default();
+            let title: String = r.try_get("song_name").unwrap_or_default();
+            let artist: String = r.try_get("singer").unwrap_or_default();
+            let played_ts: i64 = r.try_get("ts").unwrap_or(0);
+            if user.is_empty() || title.trim().is_empty() || played_ts <= 0 {
+                None
+            } else {
+                Some(RawPlayRow { user, title, artist, played_ts })
+            }
+        })
+        .collect();
+
+    let like_rows = sqlx::query("SELECT ciyuanxi_id, song_name, singer FROM daily_like")
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default();
+    let likes: Vec<RawUserSongRow> = like_rows
+        .into_iter()
+        .map(|r| RawUserSongRow {
+            user: r.try_get("ciyuanxi_id").unwrap_or_default(),
+            title: r.try_get("song_name").unwrap_or_default(),
+            artist: r.try_get("singer").unwrap_or_default(),
+        })
+        .filter(|r| !r.user.is_empty() && !r.title.trim().is_empty())
+        .collect();
+
+    let dislike_rows = sqlx::query("SELECT ciyuanxi_id, song_name, singer FROM daily_dislike")
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default();
+    let dislikes: Vec<RawUserSongRow> = dislike_rows
+        .into_iter()
+        .map(|r| RawUserSongRow {
+            user: r.try_get("ciyuanxi_id").unwrap_or_default(),
+            title: r.try_get("song_name").unwrap_or_default(),
+            artist: r.try_get("singer").unwrap_or_default(),
+        })
+        .filter(|r| !r.user.is_empty() && !r.title.trim().is_empty())
+        .collect();
+
+    let ev_rows = sqlx::query(
+        "SELECT ciyuanxi_id, song_key, event_type, \
+         CAST(UNIX_TIMESTAMP(created_at) AS SIGNED) AS ts \
+         FROM recommend_events \
+         WHERE created_at >= DATE_SUB(NOW() + INTERVAL 8 HOUR, INTERVAL 30 DAY) \
+         LIMIT 200000",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    let events: Vec<RawEventRow> = ev_rows
+        .into_iter()
+        .filter_map(|r| {
+            let user: String = r.try_get("ciyuanxi_id").unwrap_or_default();
+            let song_key: String = r.try_get("song_key").unwrap_or_default();
+            let event_type: String = r.try_get("event_type").unwrap_or_default();
+            let created_ts: i64 = r.try_get("ts").unwrap_or(0);
+            if user.is_empty() || song_key.is_empty() || created_ts <= 0 {
+                None
+            } else {
+                Some(RawEventRow { user, song_key, event_type, created_ts })
+            }
+        })
+        .collect();
+
+    RawEngineInput { plays, events, likes, dislikes, now_ts }
+}
+
+pub async fn save_precomputed_tables(
+    pool: &MySqlPool,
+    snap: &crate::recommend::engine::EngineSnapshot,
+) -> Result<(), sqlx::Error> {
+    let mut rows: Vec<(String, String, String, String, String, f64, String)> = Vec::new();
+    for (user, u) in &snap.users {
+        for p in &u.pool {
+            rows.push((
+                user.clone(),
+                p.song_key.clone(),
+                p.title.clone(),
+                p.artist.clone(),
+                p.recall.clone(),
+                p.score as f64,
+                p.reason.clone(),
+            ));
+        }
+    }
+    // 排序保证事务内分批写入顺序稳定，便于调试与重建对比
+    rows.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| b.5.partial_cmp(&a.5).unwrap_or(std::cmp::Ordering::Equal)));
+
+    let mut tx = pool.begin().await?;
+    sqlx::query("DELETE FROM rec_precomputed_pool").execute(&mut *tx).await?;
+    for chunk in rows.chunks(150) {
+        let mut qb: QueryBuilder<MySql> = QueryBuilder::new(
+            "INSERT INTO rec_precomputed_pool \
+             (ciyuanxi_id, song_key, title, artist, recall_type, score, reason) ",
+        );
+        qb.push_values(chunk, |mut b, row| {
+            b.push_bind(&row.0)
+                .push_bind(&row.1)
+                .push_bind(&row.2)
+                .push_bind(&row.3)
+                .push_bind(&row.4)
+                .push_bind(row.5)
+                .push_bind(&row.6);
+        });
+        qb.build().execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+
+    if snap.model.trained_at > 0 {
+        let weights = serde_json::to_string(&snap.model.weights).unwrap_or_default();
+        sqlx::query(
+            "INSERT INTO rec_models (model_version, alpha, auc, samples, weights, trained_at) \
+             VALUES (?, ?, ?, ?, ?, NOW())",
+        )
+        .bind(crate::recommend::engine::MODEL_LR_CF)
+        .bind(snap.model.alpha)
+        .bind(snap.model.auc)
+        .bind(snap.model.samples as i64)
+        .bind(weights)
+        .execute(pool)
+        .await?;
+        // 只保留最近 60 个模型版本，限制磁盘占用
+        let _ = sqlx::query(
+            "DELETE FROM rec_models WHERE id NOT IN (SELECT id FROM (SELECT id FROM rec_models ORDER BY id DESC LIMIT 60) t)",
+        )
+        .execute(pool)
+        .await;
+    }
+    Ok(())
+}
