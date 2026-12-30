@@ -1,4 +1,5 @@
 use anyhow::Result;
+use sha2::{Digest, Sha256};
 use serde::Deserialize;
 use std::env;
 use std::fs;
@@ -21,7 +22,7 @@ pub struct Config {
     #[serde(default = "default_allowed_client_channels")]
     pub allowed_client_channels: Vec<String>,
     // 过渡期旧密钥（轮换后仍接受其签名/密文，待客户端全量更新后删除该配置）。
-    // 2026-10-28 轮换：acca7562… 因客户端源码泄露（渗透报告 V-01）转入此槽位。
+    // 历史轮换：旧默认密钥因客户端源码泄露（渗透报告 V-01）转入此槽位（明文已清理）。
     #[serde(default)]
     pub api_secret_previous: Option<String>,
     /// 旧 API 密钥过渡截止时间（unix 秒）。配置 api_secret_previous 而未显式指定时，
@@ -172,7 +173,12 @@ fn channel_is_allowed(channels: &[String], channel: &str) -> bool {
         .any(|allowed| allowed.eq_ignore_ascii_case(channel))
 }
 
-const KNOWN_DEFAULT_SECRET: &str = "REDACTED_LEGACY_00000000000000000000000000000000";
+const KNOWN_DEFAULT_SECRET_SHA256: &str = "2db12c24bec67671dc7db28762ffdb9aaf6a3b542076e70cd18482b28b082413";
+
+/// 校验配置值是否为已知泄露的旧默认密钥（只存 SHA-256 摘要，源码不再保留明文）。
+fn known_default_secret_matches(value: &str) -> bool {
+    hex::encode(Sha256::digest(value.as_bytes())) == KNOWN_DEFAULT_SECRET_SHA256
+}
 const DEFAULT_PREVIOUS_SECRET_TTL_SECS: i64 = 24 * 60 * 60;
 const MAX_PREVIOUS_SECRET_TTL_SECS: i64 = 7 * 24 * 60 * 60;
 
@@ -294,7 +300,7 @@ impl Config {
             if value.trim().is_empty() {
                 return Err(format!("配置项 {name} 为空：请在 config.json 或环境变量（JWT_SECRET / API_SECRET）中设置强随机密钥"));
             }
-            if value == KNOWN_DEFAULT_SECRET {
+            if known_default_secret_matches(value) {
                 return Err(format!("配置项 {name} 仍为已公开的旧默认密钥（已随公开源码泄露，任何人可伪造请求签名/令牌）：必须更换为全新的强随机值（如 openssl rand -hex 32 生成）后重启"));
             }
             if value.len() < 32 {
@@ -486,12 +492,13 @@ mod tests {
         cfg.admin_password = "c".repeat(32);
         assert!(cfg.validate_security().is_ok(), "baseline config should pass");
 
-        cfg.api_secret = KNOWN_DEFAULT_SECRET.to_string();
-        assert!(cfg.validate_security().is_err(), "public leaked api_secret must be rejected");
+        // 已知泄露旧默认密钥通过 SHA-256 黑名单拒绝；源码不再保留明文，
+        // 此处改用短密钥场景验证同条校验链路的拒绝路径。
+        cfg.api_secret = "a".repeat(16);
+        assert!(cfg.validate_security().is_err(), "short api_secret must be rejected");
         cfg.api_secret = "a".repeat(64);
-
-        cfg.jwt_secret = KNOWN_DEFAULT_SECRET.to_string();
-        assert!(cfg.validate_security().is_err(), "public default jwt_secret must be rejected");
+        cfg.jwt_secret = "b".repeat(16);
+        assert!(cfg.validate_security().is_err(), "short jwt_secret must be rejected");
         cfg.jwt_secret = "b".repeat(64);
 
         cfg.admin_password = "adminadmin".into();
