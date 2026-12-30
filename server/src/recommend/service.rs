@@ -16,6 +16,8 @@ const ALGO_CACHE_TTL: Duration = Duration::from_secs(600);
 const ALGO_CACHE_MAX_ENTRIES: usize = 1024;
 const SCORE_CACHE_TTL: Duration = Duration::from_secs(300);
 const SCORE_CACHE_MAX_ENTRIES: usize = 512;
+const PROFILE_CACHE_TTL: Duration = Duration::from_secs(300);
+const PROFILE_CACHE_MAX_ENTRIES: usize = 512;
 
 #[derive(Debug)]
 pub enum RecommendError {
@@ -56,8 +58,59 @@ struct ScoreCacheEntry {
     value: Value,
 }
 
+struct ProfileCacheEntry {
+    profile: DailyProfile,
+    at: Instant,
+}
+
 static ALGO_CACHE: OnceLock<Mutex<HashMap<String, AlgoCacheEntry>>> = OnceLock::new();
 static SCORE_CACHE: OnceLock<Mutex<HashMap<String, ScoreCacheEntry>>> = OnceLock::new();
+static PROFILE_CACHE: OnceLock<Mutex<HashMap<String, ProfileCacheEntry>>> = OnceLock::new();
+
+fn profile_cache_get(ciyuanxi_id: &str) -> Option<DailyProfile> {
+    let cache = PROFILE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = cache.lock().ok()?;
+    match guard.get(ciyuanxi_id) {
+        Some(entry) if entry.at.elapsed() <= PROFILE_CACHE_TTL => Some(entry.profile.clone()),
+        Some(_) => {
+            guard.remove(ciyuanxi_id);
+            None
+        }
+        None => None,
+    }
+}
+
+fn profile_cache_put(ciyuanxi_id: String, profile: DailyProfile) {
+    let cache = PROFILE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() >= PROFILE_CACHE_MAX_ENTRIES {
+            guard.retain(|_, e| e.at.elapsed() <= PROFILE_CACHE_TTL);
+            if guard.len() >= PROFILE_CACHE_MAX_ENTRIES {
+                guard.clear();
+            }
+        }
+        guard.insert(ciyuanxi_id, ProfileCacheEntry { profile, at: Instant::now() });
+    }
+}
+
+fn profile_cache_remove(ciyuanxi_id: &str) {
+    if let Some(cache) = PROFILE_CACHE.get() {
+        if let Ok(mut guard) = cache.lock() {
+            guard.remove(ciyuanxi_id);
+        }
+    }
+}
+
+/// 画像聚合（7 条 play_history / daily_like / 排除表查询）按用户缓存 5 分钟，
+/// 避免每次打开日推时 get_daily_recommend 与 score_daily_recommend 各查一遍。
+async fn load_profile_cached(pool: &MySqlPool, ciyuanxi_id: &str) -> DailyProfile {
+    if let Some(cached) = profile_cache_get(ciyuanxi_id) {
+        return cached;
+    }
+    let profile = repo::load_daily_profile(pool, ciyuanxi_id).await;
+    profile_cache_put(ciyuanxi_id.to_string(), profile.clone());
+    profile
+}
 
 fn algo_cache_get(ciyuanxi_id: &str, date: &str) -> Option<Value> {
     let cache = ALGO_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
@@ -130,6 +183,7 @@ fn score_cache_remove_user(ciyuanxi_id: &str) {
 pub fn invalidate_user(ciyuanxi_id: &str) {
     algo_cache_remove(ciyuanxi_id);
     score_cache_remove_user(ciyuanxi_id);
+    profile_cache_remove(ciyuanxi_id);
 }
 
 async fn current_date(pool: &MySqlPool) -> Result<String, RecommendError> {
@@ -163,7 +217,7 @@ pub async fn get_daily_algorithm(
     if let Some(algo) = algo_cache_get(ciyuanxi_id, &today) {
         return Ok(algo);
     }
-    let profile = repo::load_daily_profile(pool, ciyuanxi_id).await;
+    let profile = load_profile_cached(pool, ciyuanxi_id).await;
     let algo = build_algo_value(ciyuanxi_id, &today, &profile);
     algo_cache_put(ciyuanxi_id.to_string(), today, algo.clone());
     Ok(algo)
@@ -183,7 +237,7 @@ pub async fn score_daily_recommend(
         return Ok(cached);
     }
 
-    let profile = repo::load_daily_profile(pool, ciyuanxi_id).await;
+    let profile = load_profile_cached(pool, ciyuanxi_id).await;
     let algo = build_algo_value(ciyuanxi_id, &today, &profile);
 
     if cmd.include_pool {
@@ -197,9 +251,15 @@ pub async fn score_daily_recommend(
     let (selected, excluded, duplicates) =
         domain::rank_candidates(cmd.candidates.clone(), &score_ctx, cmd.limit);
 
-    // 候选元数据逐步沉淀到统一目录与来源别名（只保留实际可复用的来源 ID）
-    repo::upsert_catalog(pool, &cmd.candidates).await;
-    repo::upsert_aliases(pool, &cmd.candidates).await;
+    // 候选元数据逐步沉淀到统一目录与来源别名（只保留实际可复用的来源 ID）。
+    // 打分结果不依赖落库，放到后台异步执行，不占本次响应关键路径。
+    let total_candidates = cmd.candidates.len();
+    let bg_pool = pool.clone();
+    let bg_candidates = cmd.candidates;
+    let _ = tokio::spawn(async move {
+        repo::upsert_catalog(&bg_pool, &bg_candidates).await;
+        repo::upsert_aliases(&bg_pool, &bg_candidates).await;
+    });
 
     let items: Vec<Value> = selected
         .iter()
@@ -213,7 +273,7 @@ pub async fn score_daily_recommend(
         "model_version": domain::MODEL_VERSION,
         "daily_seed": score_ctx.daily_seed,
         "limit": cmd.limit,
-        "total_candidates": cmd.candidates.len(),
+        "total_candidates": total_candidates,
         "excluded": excluded,
         "duplicates": duplicates,
         "items": items,
