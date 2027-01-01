@@ -16,6 +16,7 @@ mod sign;
 mod signer;
 mod site_config_store;
 mod storage;
+mod sync_v3;
 mod watch_relay;
 
 use axum::body::Body;
@@ -199,6 +200,7 @@ async fn main() -> anyhow::Result<()> {
                 }
             }
             handlers::sync::backfill_legacy_sync_files(&pool2).await;
+    tokio::spawn(crate::sync_v3::maintenance_loop(pool2.clone()));
         });
         let auto_pool = pool.clone();
         tokio::spawn(async move {

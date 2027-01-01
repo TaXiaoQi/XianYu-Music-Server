@@ -93,6 +93,10 @@ const USER_BOUND_ACTIONS: &[&str] = &[
     "history_sync_download",
     "cloud_creds_upload",
     "cloud_creds_download",
+    // sync v3 记录级增量同步
+    "sync_v3_manifest",
+    "sync_v3_pull",
+    "sync_v3_push",
     // upload
     "upload_avatar",
     // account lifecycle

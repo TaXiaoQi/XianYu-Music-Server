@@ -12,6 +12,7 @@ pub async fn ensure_schema(pool: &MySqlPool) {
             warn!("schema init failed: {} -> {}", &stmt[..stmt.len().min(80)], e);
         }
     }
+    crate::sync_v3::ensure_schema(pool).await;
     ensure_feedback_log_columns(pool).await;
     ensure_column(pool, "app_open_log", "platform", "varchar(16) NOT NULL DEFAULT ''").await;
     ensure_varchar_width(pool, "user_feedback", "os_version", 96).await;

@@ -11,6 +11,7 @@ pub mod social;
 pub mod sync;
 pub mod sync_diff;
 pub mod sync_merge;
+pub mod sync_v3;
 pub mod system;
 pub mod theme;
 pub mod theme_editor;
@@ -149,6 +150,9 @@ pub async fn dispatch(action: &str, body: &str, ctx: ReqCtx, pool: &MySqlPool) -
         "history_sync_download" => sync::history_sync_download(body, ctx, pool).await,
         "cloud_creds_upload" => sync::cloud_creds_upload(body, ctx, pool).await,
         "cloud_creds_download" => sync::cloud_creds_download(body, ctx, pool).await,
+        "sync_v3_manifest" => sync_v3::sync_v3_manifest(body, ctx, pool).await,
+        "sync_v3_pull" => sync_v3::sync_v3_pull(body, ctx, pool).await,
+        "sync_v3_push" => sync_v3::sync_v3_push(body, ctx, pool).await,
         // upload
         "upload_avatar" => upload::upload_avatar(body, ctx, pool).await,
         "upload_cover" => upload::upload_cover(body, ctx, pool).await,
