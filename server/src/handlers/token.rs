@@ -97,6 +97,7 @@ const USER_BOUND_ACTIONS: &[&str] = &[
     "sync_v3_manifest",
     "sync_v3_pull",
     "sync_v3_push",
+    "sync_v3_delete_missing",
     // upload
     "upload_avatar",
     // account lifecycle

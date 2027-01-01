@@ -7,6 +7,7 @@ use crate::handlers::sync_diff;
 use crate::handlers::sync_merge;
 use crate::storage::sync_store::{now_str, now_ts, read_snapshot, write_snapshot};
 use crate::response::ReqCtx;
+use crate::sync_v3_bridge;
 
 // 存储层已迁至 sync_store / sync_merge；旧引用路径保持可用。
 pub use crate::storage::sync_store::{backfill_legacy_sync_files, delete_user_sync_data};
@@ -289,6 +290,8 @@ pub async fn file_sync_upload_finish(body: &str, ctx: ReqCtx, pool: &MySqlPool) 
     });
     let _ = write_snapshot(pool, &ciyuanxi_id, "meta.json", &meta).await;
     if ok {
+        // 旧快照写成功后导入 V3（失败只记日志，不影响旧客户端结果）
+        sync_v3_bridge::import_from_legacy(pool, &ciyuanxi_id, "playlists", !do_merge).await;
         ctx.ok("同步成功", json!({
             "playlist_count": save["stats"]["playlist_count"],
             "song_total": save["stats"]["song_total"],
@@ -437,6 +440,7 @@ pub async fn file_sync_delete_playlist(body: &str, ctx: ReqCtx, pool: &MySqlPool
     ledger_append(&mut save, "deleted", "cloudId", &ids);
     let ok = write_snapshot(pool, &ciyuanxi_id, "playlists.json", &save).await;
     if ok {
+        sync_v3_bridge::import_playlists_from_legacy(pool, &ciyuanxi_id, false, &ids).await;
         ctx.ok("删除成功", json!({ "deleted": deleted }))
     } else {
         ctx.err(500, "同步数据写入失败")
@@ -553,6 +557,7 @@ pub async fn plugin_sync_upload_one(body: &str, ctx: ReqCtx, pool: &MySqlPool) -
     if !write_snapshot(pool, &ciyuanxi_id, "plugins.json", &save_data).await {
         return ctx.err(500, "同步数据写入失败");
     }
+    sync_v3_bridge::import_from_legacy(pool, &ciyuanxi_id, "plugins", false).await;
     ctx.ok("上传成功", json!({ "plugin_count": count }))
 }
 
@@ -690,6 +695,7 @@ pub async fn plugin_sync_upload_batch(body: &str, ctx: ReqCtx, pool: &MySqlPool)
     if !write_snapshot(pool, &ciyuanxi_id, "plugins.json", &save_data).await {
         return ctx.err(500, "同步数据写入失败");
     }
+    sync_v3_bridge::import_from_legacy(pool, &ciyuanxi_id, "plugins", true).await;
     ctx.ok(
         "批量上传成功",
         json!({
@@ -815,6 +821,7 @@ pub async fn plugin_sync_delete(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Re
     if !write_snapshot(pool, &ciyuanxi_id, "plugins.json", &save).await {
         return ctx.err(500, "同步数据写入失败");
     }
+    sync_v3_bridge::import_plugins_from_legacy(pool, &ciyuanxi_id, false, false, &del_ids, &sub_urls).await;
     ctx.ok(
         "删除成功",
         json!({ "deleted": deleted, "plugin_count": kept.len() as i64, "deleted_subscriptions": deleted_subs }),
@@ -843,6 +850,7 @@ pub async fn settings_sync_upload(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> 
         return ctx.err(400, "settings 格式错误");
     }
     let file_name = settings_file_name(str_of(&data, "platform").trim());
+    let settings_for_import = settings.clone();
     let save = json!({
         "version": 1,
         "uploaded_at": now_str(),
@@ -852,6 +860,7 @@ pub async fn settings_sync_upload(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> 
     if !write_snapshot(pool, &ciyuanxi_id, &file_name, &save).await {
         return ctx.err(500, "同步数据写入失败");
     }
+    sync_v3_bridge::import_settings_from_legacy(pool, &ciyuanxi_id, &settings_for_import).await;
     ctx.ok("上传成功", json!({ "uploaded_at": save["uploaded_at"] }))
 }
 
@@ -897,6 +906,7 @@ pub async fn history_sync_upload(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> R
         _ => return ctx.err(400, "history 格式错误"),
     };
     let count = history.len();
+    let history_for_import = history.clone();
     let save = json!({
         "version": 1,
         "uploaded_at": now_str(),
@@ -906,6 +916,7 @@ pub async fn history_sync_upload(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> R
     if !write_snapshot(pool, &ciyuanxi_id, "listen_history.json", &save).await {
         return ctx.err(500, "同步数据写入失败");
     }
+    sync_v3_bridge::import_history_from_legacy(pool, &ciyuanxi_id, &history_for_import).await;
     ctx.ok("上传成功", json!({ "history_count": count, "uploaded_at": save["uploaded_at"] }))
 }
 
@@ -1022,6 +1033,7 @@ pub async fn favorites_sync_upload(body: &str, ctx: ReqCtx, pool: &MySqlPool) ->
     if !write_snapshot(pool, &ciyuanxi_id, "favorites.json", &doc).await {
         return ctx.err(500, "同步数据写入失败");
     }
+    sync_v3_bridge::import_from_legacy(pool, &ciyuanxi_id, "favorites", !merge).await;
     ctx.ok("上传成功", json!({ "song_count": count }))
 }
 
@@ -1066,6 +1078,7 @@ pub async fn cloud_creds_upload(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Re
     if sealed.len() > CLOUD_CREDS_MAX_LEN {
         return ctx.err(400, "凭据数据过大");
     }
+    let sealed_for_import = sealed.clone();
     let save = json!({
         "version": 1,
         "uploaded_at": now_str(),
@@ -1075,6 +1088,7 @@ pub async fn cloud_creds_upload(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Re
     if !write_snapshot(pool, &ciyuanxi_id, "cloud_creds.json", &save).await {
         return ctx.err(500, "同步数据写入失败");
     }
+    sync_v3_bridge::import_cloud_creds_from_legacy(pool, &ciyuanxi_id, &sealed_for_import).await;
     ctx.ok("上传成功", json!({ "uploaded_at": save["uploaded_at"] }))
 }
 

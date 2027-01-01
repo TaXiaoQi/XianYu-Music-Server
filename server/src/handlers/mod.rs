@@ -153,6 +153,7 @@ pub async fn dispatch(action: &str, body: &str, ctx: ReqCtx, pool: &MySqlPool) -
         "sync_v3_manifest" => sync_v3::sync_v3_manifest(body, ctx, pool).await,
         "sync_v3_pull" => sync_v3::sync_v3_pull(body, ctx, pool).await,
         "sync_v3_push" => sync_v3::sync_v3_push(body, ctx, pool).await,
+        "sync_v3_delete_missing" => sync_v3::sync_v3_delete_missing(body, ctx, pool).await,
         // upload
         "upload_avatar" => upload::upload_avatar(body, ctx, pool).await,
         "upload_cover" => upload::upload_cover(body, ctx, pool).await,

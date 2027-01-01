@@ -111,3 +111,46 @@ pub async fn sync_v3_push(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Response
         }
     }
 }
+
+/// 手动覆盖保底：把 domain 中不在 keep_ids 的非删除记录标为 tombstone（保留原 payload），
+/// 事务提交后物化到旧快照；返回 tombstone 条数。
+pub async fn sync_v3_delete_missing(body: &str, ctx: ReqCtx, pool: &MySqlPool) -> Response {
+    let data = parse_body(body);
+    let user_id = str_of(&data, "user_id").trim().to_string();
+    if user_id.is_empty() {
+        return ctx.err(400, "参数错误");
+    }
+    if !allow_request(&user_id) {
+        return ctx.err(429, "同步请求过于频繁，请稍后再试");
+    }
+    let domain = str_of(&data, "domain").trim().to_string();
+    if !sync_v3::is_valid_domain(&domain) {
+        return ctx.err(400, "domain 非法");
+    }
+    let keep_ids: Vec<String> = match data.get("keep_ids").and_then(Value::as_array) {
+        Some(arr) => {
+            if arr.len() > 20_000 {
+                return ctx.err(400, "keep_ids 数量超限");
+            }
+            let mut out = Vec::with_capacity(arr.len());
+            for v in arr {
+                let Some(s) = v.as_str() else {
+                    return ctx.err(400, "keep_ids 参数错误");
+                };
+                if !sync_v3::is_valid_record_id(s) {
+                    return ctx.err(400, "keep_ids 参数错误");
+                }
+                out.push(s.to_string());
+            }
+            out
+        }
+        None => return ctx.err(400, "缺少 keep_ids"),
+    };
+    match sync_v3::delete_missing(pool, &user_id, &domain, &keep_ids).await {
+        Ok(n) => ctx.ok("ok", serde_json::json!({ "deleted_count": n })),
+        Err(e) => {
+            tracing::error!("sync_v3_delete_missing failed: {e}");
+            ctx.err(500, "同步清理失败")
+        }
+    }
+}

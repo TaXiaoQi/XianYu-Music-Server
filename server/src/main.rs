@@ -17,6 +17,7 @@ mod signer;
 mod site_config_store;
 mod storage;
 mod sync_v3;
+mod sync_v3_bridge;
 mod watch_relay;
 
 use axum::body::Body;
