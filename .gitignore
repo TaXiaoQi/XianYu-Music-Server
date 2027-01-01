@@ -40,3 +40,7 @@ admin-web/dist_old/
 
 # 软著申请材料不入库
 软著申请材料/
+
+# 本地 AI 记忆文件（仅本机生效，不入库）
+/AGENTS.md
+/CLAUDE.md
